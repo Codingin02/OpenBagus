@@ -44,6 +44,8 @@ class CompanionController:
         self._character_form: str = "WHITE"
         self._sequence_counter: int = 0
         self._active_turn_id: str = ""
+        self._port: int = IPC_PORT
+        self._job_handle: Any = None
 
     @classmethod
     def get_instance(cls) -> CompanionController:
@@ -89,6 +91,7 @@ class CompanionController:
                     except Exception:
                         pass
             self._process = None
+        self._close_job_handle()
         self._close_socket()
         logger.info("SHOW OPENBAGUS companion closed")
         return True
@@ -364,7 +367,7 @@ class CompanionController:
             "last_state": self._last_state,
             "character_form": self._character_form,
             "mode": self._current_mode,
-            "ipc_address": f"{IPC_HOST}:{IPC_PORT}",
+            "ipc_address": f"{IPC_HOST}:{self._port}",
             "ipc_version": IPC_VERSION,
             "transform": ts,
         }
@@ -374,15 +377,73 @@ class CompanionController:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _pick_ipc_port() -> int:
+        """Select default IPC_PORT if free on loopback, else an ephemeral free port."""
+        for candidate in (IPC_PORT, 0):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                s.bind((IPC_HOST, candidate))
+                return int(s.getsockname()[1])
+            except OSError:
+                continue
+            finally:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        return IPC_PORT
+
+    def _assign_job_object(self, proc: subprocess.Popen[Any]) -> None:
+        """Bind child process to a Windows kill-on-close Job Object to prevent orphan renderers."""
+        if os.name != "nt":
+            return
+        self._close_job_handle()
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateJobObjectW.restype = wintypes.HANDLE
+            kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            job = kernel.CreateJobObjectW(None, None)
+            if not job:
+                return
+            limits = ctypes.create_string_buffer(144)
+            ctypes.c_uint32.from_buffer(limits, 16).value = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if kernel.SetInformationJobObject(job, 9, limits, len(limits)) and kernel.AssignProcessToJobObject(
+                job, int(proc._handle)
+            ):
+                self._job_handle = job
+            else:
+                kernel.CloseHandle(ctypes.c_void_p(job))
+        except Exception as exc:
+            logger.debug("Companion job object attachment skipped: %s", exc)
+
+    def _close_job_handle(self) -> None:
+        if os.name != "nt" or not self._job_handle:
+            self._job_handle = None
+            return
+        try:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self._job_handle))
+        except Exception:
+            pass
+        self._job_handle = None
+
     def _launch(self) -> bool:
         """Start the companion renderer subprocess."""
+        self._port = self._pick_ipc_port()
         frozen = bool(getattr(sys, "frozen", False))
         if frozen:
             user_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenBagus"
             log_dir = user_dir / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_file_path = log_dir / "companion.log"
-            cmd = [sys.executable, "--internal-companion-renderer", "--port", str(IPC_PORT)]
+            cmd = [sys.executable, "--internal-companion-renderer", "--port", str(self._port)]
             launch_cwd = str(user_dir)
         else:
             renderer_path = Path(__file__).parent / "renderer.py"
@@ -394,20 +455,23 @@ class CompanionController:
             log_dir = repo_root / "reports" / "runtime"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_file_path = log_dir / "companion.log"
-            cmd = [sys.executable, "-m", "openbagus.companion.renderer", "--port", str(IPC_PORT)]
+            cmd = [sys.executable, "-m", "openbagus.companion.renderer", "--port", str(self._port)]
             launch_cwd = str(repo_root)
 
         try:
             self._close_socket()
+            cflags = subprocess.CREATE_NO_WINDOW if (os.name == "nt" and frozen) else 0
             with open(log_file_path, "a", encoding="utf-8") as lf:
-                lf.write(f"\n--- Companion launch at {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
+                lf.write(f"\n--- Companion launch at {time.strftime('%Y-%m-%d %H:%M:%S')} (port {self._port}) ---\n")
                 self._process = subprocess.Popen(
                     cmd,
                     stdout=lf,
                     stderr=subprocess.STDOUT,
                     cwd=launch_cwd,
+                    creationflags=cflags,
                 )
-            logger.info("SHOW OPENBAGUS companion launched (PID %d)", self._process.pid)
+            self._assign_job_object(self._process)
+            logger.info("SHOW OPENBAGUS companion launched (PID %d, port %d)", self._process.pid, self._port)
 
             # Wait for companion to start accepting IPC connections
             deadline = time.monotonic() + 10.0
@@ -423,6 +487,7 @@ class CompanionController:
                         pass
                     logger.error("Companion process died immediately (code %d): %s", exit_code, err_hint)
                     self._process = None
+                    self._close_job_handle()
                     return False
 
                 if self._connect():
@@ -441,6 +506,7 @@ class CompanionController:
                 except Exception:
                     pass
             self._process = None
+            self._close_job_handle()
             self._close_socket()
             return False
         except Exception as e:
@@ -497,7 +563,7 @@ class CompanionController:
                     if self._process is not None and resp_pid is not None and resp_pid != self._process.pid:
                         logger.warning(
                             "Port %d has companion PID %s, but we spawned PID %s; rejecting unowned process",
-                            IPC_PORT,
+                            self._port,
                             resp_pid,
                             self._process.pid,
                         )
@@ -517,10 +583,10 @@ class CompanionController:
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.settimeout(0.5)
-            s.connect((IPC_HOST, IPC_PORT))
+            s.connect((IPC_HOST, self._port))
             self._sock = s
             if not self._verify_handshake():
-                logger.warning("Process on port %d failed companion handshake; rejecting connection", IPC_PORT)
+                logger.warning("Process on port %d failed companion handshake; rejecting connection", self._port)
                 self._close_socket()
                 return False
             return True

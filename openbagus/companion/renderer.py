@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 import os
+from pathlib import Path
 import socket
 import sys
 import threading
@@ -1706,26 +1707,33 @@ class IPCServer:
 
     def _serve(self) -> None:
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             srv.bind(("127.0.0.1", self.port))
         except OSError as e:
             print(f"[CompanionIPC] Cannot bind port {self.port}: {e}", file=sys.stderr)
+            srv.close()
+            if self.readiness is not None:
+                self.readiness.error = f"IPC_BIND_FAILED: {e}"
             return
         srv.listen(4)
         srv.settimeout(1.0)
         print(f"[CompanionIPC] Listening on 127.0.0.1:{self.port}", file=sys.stderr)
 
-        while self.running_flag[0]:
-            try:
-                conn, addr = srv.accept()
-            except TimeoutError:
-                continue
-            threading.Thread(
-                target=self._handle_conn, args=(conn,), daemon=True
-            ).start()
-
-        srv.close()
+        try:
+            while self.running_flag[0]:
+                try:
+                    conn, addr = srv.accept()
+                except TimeoutError:
+                    continue
+                threading.Thread(
+                    target=self._handle_conn, args=(conn,), daemon=True
+                ).start()
+        finally:
+            srv.close()
 
     def _handle_conn(self, conn: socket.socket) -> None:
         buf = b""
@@ -1973,6 +1981,21 @@ def run_renderer(port: int) -> None:
     glfw.set_window_pos(window, win_x, win_y)
     glfw.make_context_current(window)
     glfw.swap_interval(1)  # vsync
+
+    try:
+        import PIL.Image
+        from openbagus.core.env import get_repo_root
+        for icon_candidate in (
+            get_repo_root() / "assets" / "openbagus.png",
+            get_repo_root() / "assets" / "openbagus.ico",
+            Path(os.path.dirname(sys.executable)) / "assets" / "openbagus.ico",
+        ):
+            if icon_candidate.is_file():
+                icon_img = PIL.Image.open(icon_candidate).convert("RGBA")
+                glfw.set_window_icon(window, 1, [icon_img])
+                break
+    except Exception:
+        pass
 
     # Register interaction callbacks
     glfw.set_window_focus_callback(window, lambda w, focused: None)

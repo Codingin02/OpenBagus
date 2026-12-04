@@ -17,17 +17,33 @@ def _register_nvidia_dll_paths() -> None:
     if os.name != "nt":
         return
     import sys
-    base = Path(sys._MEIPASS) / "nvidia" if getattr(sys, "frozen", False) else Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
-    if base.exists():
-        for bin_dir in base.glob("*/bin"):
-            if bin_dir.is_dir():
-                try:
-                    os.add_dll_directory(str(bin_dir))
-                except Exception:
-                    pass
-                p_str = str(bin_dir)
-                if p_str not in os.environ.get("PATH", ""):
-                    os.environ["PATH"] = p_str + os.pathsep + os.environ.get("PATH", "")
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        nvidia_base = meipass / "nvidia"
+        if nvidia_base.exists():
+            candidates.extend(p for p in nvidia_base.glob("*/bin") if p.is_dir())
+        for rel in (
+            meipass / "ollama" / "lib" / "ollama" / "cuda_v12",
+            meipass / "ollama" / "lib" / "ollama",
+            meipass / "ctranslate2",
+            meipass,
+        ):
+            if rel.is_dir():
+                candidates.append(rel)
+    else:
+        nvidia_base = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+        if nvidia_base.exists():
+            candidates.extend(p for p in nvidia_base.glob("*/bin") if p.is_dir())
+
+    for bin_dir in candidates:
+        try:
+            os.add_dll_directory(str(bin_dir))
+        except Exception:
+            pass
+        p_str = str(bin_dir)
+        if p_str not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = p_str + os.pathsep + os.environ.get("PATH", "")
 
 _register_nvidia_dll_paths()
 
@@ -334,8 +350,11 @@ class LocalASREngine:
             return res
 
         valid_segments = []
-        try:
-            segments, info = self._model.transcribe(
+        discarded_segments = 0
+        raw_text = ""
+
+        def _run_whisper_once() -> tuple[list[Any], int, str, Any]:
+            segs, det_info = self._model.transcribe(
                 audio,
                 language=language or self.language,
                 initial_prompt=self.initial_prompt or None,
@@ -344,24 +363,38 @@ class LocalASREngine:
                 vad_filter=False,
                 condition_on_previous_text=False,
             )
-            discarded_segments = 0
-            for seg in segments:
-                # Filter out segments where Whisper detected silence/no-speech
+            kept = []
+            dropped = 0
+            for seg in segs:
                 if getattr(seg, "no_speech_prob", 0.0) > 0.40:
                     logger.debug("Ignoring segment with high no_speech_prob: %.3f", seg.no_speech_prob)
-                    discarded_segments += 1
+                    dropped += 1
                     continue
                 if getattr(seg, "avg_logprob", 0.0) < -1.25:
                     logger.debug("Ignoring segment with low avg_logprob: %.3f", seg.avg_logprob)
-                    discarded_segments += 1
+                    dropped += 1
                     continue
-                valid_segments.append(seg)
+                kept.append(seg)
+            return kept, dropped, " ".join(s.text for s in kept).strip(), det_info
 
-            raw_text = " ".join(seg.text for seg in valid_segments).strip()
+        try:
+            valid_segments, discarded_segments, raw_text, info = _run_whisper_once()
         except Exception as e:
-            logger.error("Transcription error: %s", e)
-            raw_text = ""
-            discarded_segments = 0
+            err_lower = str(e).lower()
+            if self._device == "cuda" and faster_whisper is not None and any(
+                tok in err_lower for tok in ("cublas", "cudnn", "cuda", "dll", "library")
+            ):
+                logger.warning("CUDA ASR inference failed (%s); falling back to CPU int8", e)
+                try:
+                    self._device = "cpu"
+                    self._compute_type = "int8"
+                    self._init_model()
+                    if self._model is not None:
+                        valid_segments, discarded_segments, raw_text, info = _run_whisper_once()
+                except Exception as cpu_err:
+                    logger.error("CPU fallback transcription error: %s", cpu_err)
+            else:
+                logger.error("Transcription error: %s", e)
 
         # YouTube / Outro phantom hallucination gate with rigorous speech-evidence requirement
         lower_raw = raw_text.lower().strip()

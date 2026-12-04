@@ -4575,7 +4575,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, TypeError, KeyError) as exc:
             print(f"IMPORT_BLOCKED: {type(exc).__name__}")
             return 2
-    if not arguments:
+    if not arguments or arguments == ["--gui"] or arguments == ["--cli"]:
         from openbagus.bootstrap import main as start_application
         return start_application()
 

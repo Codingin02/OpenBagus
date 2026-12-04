@@ -254,3 +254,26 @@ Running `_installed/OpenBagus/OpenBagus.exe --internal-companion-renderer --port
 ```
 **Conclusion:** The installed application directly locates, parses, verifies, and renders the authentic Codex White Anatomy V4.1 GLB with 100% integrity and zero procedural fallback.
 
+
+
+---
+
+## Desktop GUI, Launch Reliability & Installer Closure Update
+
+### Summary of Desktop GUI & Stability Changes
+- **Desktop GUI (`openbagus/gui/`):** Added native Edge WebView2 Desktop GUI (`OpenBagus.exe`, `console=False`) featuring FAST/DEEP mode switching, `/bagusmax` live voice + 3D companion controls, Codex 3D camera/gesture buttons, live hardware/provider status, chat feed, and shortcuts to launch `OpenBagus-CLI.exe` or open logs.
+- **Custom Icon Assets (`assets/openbagus.ico`, `assets/openbagus.png`):** Embedded across `OpenBagus.exe`, `OpenBagus-CLI.exe`, the Desktop GUI window, and the GLFW 3D Companion window.
+- **Single-Instance Focus & Fast Warmup (`openbagus/bootstrap.py`, `openbagus/gui/app.py`):** Double-clicking `OpenBagus.exe` while already open forwards focus to the existing GUI window instead of silently failing on `application.lock`; Ollama readiness probes use `think=False, max_tokens=16` asynchronously in GUI mode.
+- **CUDA DLL & IPC Port Fixes (`openbagus/voice/asr_engine.py`, `openbagus/companion/renderer.py`, `openbagus/companion/controller.py`):** Registered frozen `_internal\ollama\lib\ollama\cuda_v12` DLL directories with CPU `int8` fallback, replaced Windows `SO_REUSEADDR` with `SO_EXCLUSIVEADDRUSE`, added dynamic port selection when port `7432` is busy, and assigned companion processes to a Windows `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object.
+
+### Rebuilt Installer & Installed Verification (`E:\Projects\OpenBagus\_installed\OpenBagus`)
+- **Installer:** `release/OpenBagus-Setup.exe` (`1,268,255,266 bytes`)
+- **SHA-256:** `be9364b6fe1bd9e16069ecbd58af8bd565ae8779510d00e2a80fde19b644ed60`
+- **Installed Executables:** `OpenBagus.exe` (`25,333,765 bytes`, Desktop GUI) + `OpenBagus-CLI.exe` (`25,338,885 bytes`, Console CLI) + `openbagus.json` + `unins000.exe` (`4,452,610 bytes`).
+- **Codex GLB Parity in `_installed`:**
+  - `bagusmax_white_anatomy_v4_1.glb`: `9ec223bb6ecd563437ee17c2b7a20cdd74a9b10d7f98a74e0d1150bb66e9569b`
+  - `bagusmax_armored_v1_1.glb`: `6e65c46e5d5d6256a1a67b497db395ce31a56749205860be0be397f2bb052afb`
+- **Live Verification Results:**
+  - `OpenBagus-CLI.exe --diagnostics` exited `0` (`state: READY`, `cuda_available: true`, `microphone: READY`, `speaker: READY`).
+  - Installed `OpenBagus.exe` launched Desktop GUI + Codex 3D `BAGUSMAX 3D Companion`, completed background warmup (`load_probe_seconds: 5.722`), handled second-instance focus handoff cleanly (`exit=0`, `0.36s`), and exited cleanly via `WM_CLOSE` with zero leftover processes or bound port `7432`.
+  - Installed `OpenBagus-CLI.exe` `/mode fast` + `/bagusmax` initialized `WHITE` + `faster-whisper (CUDA int8_float16)` cleanly with zero `cublas64_12.dll` errors.

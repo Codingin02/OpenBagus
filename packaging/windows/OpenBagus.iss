@@ -33,9 +33,10 @@ Source: "openbagus.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveru
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"
 
 [Icons]
-Name: "{userdesktop}\OpenBagus"; Filename: "{app}\OpenBagus.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\OpenBagus\OpenBagus"; Filename: "{app}\OpenBagus.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\OpenBagus\OpenBagus Diagnostics"; Filename: "{app}\OpenBagus.exe"; Parameters: "--diagnostics"; WorkingDir: "{app}"
+Name: "{userdesktop}\OpenBagus"; Filename: "{app}\OpenBagus.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus.exe"
+Name: "{userprograms}\OpenBagus\OpenBagus"; Filename: "{app}\OpenBagus.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus.exe"
+Name: "{userprograms}\OpenBagus\OpenBagus CLI"; Filename: "{app}\OpenBagus-CLI.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus-CLI.exe"
+Name: "{userprograms}\OpenBagus\OpenBagus Diagnostics"; Filename: "{app}\OpenBagus-CLI.exe"; Parameters: "--diagnostics"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus-CLI.exe"
 
 [Run]
 Filename: "{app}\OpenBagus.exe"; Description: "Jalankan OpenBagus sekarang"; Flags: nowait postinstall skipifsilent runasoriginaluser

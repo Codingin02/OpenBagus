@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenBagus — Bagusmax AI Workstation</title>
+  <style>
+    :root {
+      --bg-0: #070b14;
+      --bg-1: #0e1525;
+      --bg-2: #151f33;
+      --bg-card: rgba(21, 31, 51, 0.85);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(56, 189, 248, 0.35);
+      --text-0: #f1f5f9;
+      --text-1: #94a3b8;
+      --text-2: #64748b;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --radius: 14px;
+      --font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --mono: "Cascadia Code", "Consolas", monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: radial-gradient(circle at top right, #111c36 0%, var(--bg-0) 58%);
+      color: var(--text-0);
+      font-family: var(--font);
+      font-size: 14px;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 328px 1fr;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      background: rgba(10, 15, 28, 0.92);
+      border-right: 1px solid var(--border);
+      padding: 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 4px 4px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0f172a, #1e293b);
+      border: 1.5px solid rgba(56, 189, 248, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      flex-shrink: 0;
+      box-shadow: 0 4px 14px rgba(56, 189, 248, 0.2);
+    }
+
+    .brand-face {
+      width: 24px;
+      height: 18px;
+      background: #f8fafc;
+      border-radius: 50%;
+      position: relative;
+    }
+    .brand-face::before {
+      content: "";
+      position: absolute;
+      left: 5px; right: 5px; top: 8px; height: 2px;
+      background: #0f172a;
+    }
+    .brand-face::after {
+      content: "";
+      position: absolute;
+      left: 4px; top: 6px; width: 5px; height: 5px;
+      border-radius: 50%;
+      background: #0f172a;
+      box-shadow: 11px 0 0 #0f172a;
+    }
+
+    .brand-title h1 {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+
+    .brand-title p {
+      font-size: 11px;
+      color: var(--text-1);
+      margin-top: 2px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+      color: var(--text-1);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text-1);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .pill.ready { background: rgba(52, 211, 153, 0.14); color: var(--green); border-color: rgba(52, 211, 153, 0.35); }
+    .pill.warn { background: rgba(251, 191, 36, 0.14); color: var(--amber); border-color: rgba(251, 191, 36, 0.35); }
+    .pill.busy { background: rgba(56, 189, 248, 0.16); color: var(--accent); border-color: rgba(56, 189, 248, 0.4); }
+    .pill.err  { background: rgba(248, 113, 113, 0.16); color: var(--red); border-color: rgba(248, 113, 113, 0.35); }
+
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: rgba(7, 11, 20, 0.7);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .mode-btn {
+      border: none;
+      border-radius: 7px;
+      padding: 8px 6px;
+      background: transparent;
+      color: var(--text-1);
+      cursor: pointer;
+      font-family: var(--font);
+      font-size: 12px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+
+    .mode-btn:hover { color: var(--text-0); background: rgba(255,255,255,0.04); }
+    .mode-btn.active {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(129, 140, 248, 0.22));
+      color: #fff;
+      border: 1px solid var(--border-strong);
+    }
+    .mode-sub { font-size: 10px; font-weight: 400; display: block; opacity: 0.85; margin-top: 1px; }
+
+    .btn-primary {
+      width: 100%;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-family: var(--font);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #06101f;
+      background: linear-gradient(135deg, #38bdf8, #60a5fa);
+      box-shadow: 0 4px 16px rgba(56, 189, 248, 0.28);
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn-primary:hover { transform: translateY(-1px); }
+    .btn-primary:disabled { opacity: 0.55; cursor: wait; transform: none; }
+    .btn-primary.live {
+      background: linear-gradient(135deg, #f87171, #ef4444);
+      color: #fff;
+      box-shadow: 0 4px 16px rgba(239, 68, 68, 0.28);
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .btn-sm {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 8px;
+      background: rgba(15, 23, 42, 0.8);
+      color: var(--text-0);
+      font-family: var(--font);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-sm:hover { background: rgba(56, 189, 248, 0.12); border-color: var(--border-strong); }
+    .btn-sm.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: #fff; }
+    .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .kv-list { display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+    .kv-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .kv-label { color: var(--text-2); }
+    .kv-val { color: var(--text-0); font-weight: 500; text-align: right; max-width: 185px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Main area */
+    .main {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .topbar {
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: rgba(10, 15, 28, 0.55);
+      backdrop-filter: blur(10px);
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .chip {
+      border: 1px solid var(--border);
+      background: rgba(21, 31, 51, 0.7);
+      color: var(--text-1);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .chip:hover { color: #fff; border-color: var(--border-strong); background: rgba(56, 189, 248, 0.14); }
+
+    .top-actions { display: flex; gap: 8px; align-items: center; }
+
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      user-select: text;
+    }
+
+    .welcome-banner {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.1), rgba(129, 140, 248, 0.08));
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .welcome-banner h2 { font-size: 15px; font-weight: 600; color: #fff; }
+    .welcome-banner p { font-size: 12.5px; color: var(--text-1); line-height: 1.5; }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      max-width: 82%;
+      gap: 4px;
+    }
+    .msg.user { align-self: flex-end; align-items: flex-end; }
+    .msg.assistant { align-self: flex-start; align-items: flex-start; }
+    .msg.system { align-self: center; align-items: center; max-width: 92%; }
+
+    .msg-meta {
+      font-size: 10.5px;
+      color: var(--text-2);
+      padding: 0 4px;
+    }
+
+    .bubble {
+      padding: 11px 15px;
+      border-radius: 14px;
+      line-height: 1.55;
+      font-size: 13.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user .bubble {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.assistant .bubble {
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      color: var(--text-0);
+      border-bottom-left-radius: 4px;
+    }
+    .msg.system .bubble {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px dashed var(--border);
+      color: var(--text-1);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 9px 12px;
+    }
+
+    .bubble code {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: rgba(7, 11, 20, 0.7);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #7dd3fc;
+    }
+
+    .composer-wrap {
+      padding: 14px 22px 18px;
+      border-top: 1px solid var(--border);
+      background: rgba(10, 15, 28, 0.85);
+    }
+
+    .composer {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 10px 8px 14px;
+      transition: border-color 0.15s ease;
+    }
+    .composer:focus-within { border-color: var(--border-strong); }
+
+    textarea#prompt-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-0);
+      font-family: var(--font);
+      font-size: 13.5px;
+      resize: none;
+      max-height: 120px;
+      min-height: 24px;
+      line-height: 1.45;
+      padding: 4px 0;
+    }
+    textarea#prompt-input::placeholder { color: var(--text-2); }
+
+    #send-btn {
+      border: none;
+      border-radius: 10px;
+      padding: 9px 16px;
+      background: linear-gradient(135deg, #38bdf8, #3b82f6);
+      color: #06101f;
+      font-weight: 700;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    #send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.35); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon"><div class="brand-face"></div></div>
+        <div class="brand-title">
+          <h1>OpenBagus</h1>
+          <p>Local AI • Financial • Bagusmax 3D</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Mode Penalaran &amp; Bentuk 3D</span>
+          <span class="pill ready" id="mode-pill">FAST</span>
+        </div>
+        <div class="mode-switch">
+          <button class="mode-btn active" id="btn-mode-fast" onclick="setMode('FAST')">
+            FAST
+            <span class="mode-sub">Qwen3.5 2B • White</span>
+          </button>
+          <button class="mode-btn" id="btn-mode-deep" onclick="setMode('DEEP_REASONING')">
+            DEEP
+            <span class="mode-sub">Qwen3.5 4B • Armored</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Bagusmax 3D &amp; Suara Live</span>
+          <span class="pill" id="live-pill">STANDBY</span>
+        </div>
+        <button class="btn-primary" id="btn-live-toggle" onclick="toggleLiveSession()">
+          Mulai Sesi Live (Suara + 3D)
+        </button>
+        <div class="btn-grid">
+          <button class="btn-sm" id="btn-3d-toggle" onclick="toggle3DCompanion()">Buka 3D Saja</button>
+          <button class="btn-sm" id="btn-mute" onclick="toggleMute()">Mute Mic</button>
+          <button class="btn-sm" onclick="stopSpeaking()">Hentikan Suara</button>
+          <button class="btn-sm" onclick="testVoice()">Tes Audio</button>
+        </div>
+        <div class="card-title" style="margin-top:4px;"><span>Kontrol 3D Codex</span></div>
+        <div class="btn-grid">
+          <button class="btn-sm" onclick="control3D('view', 'front')">Hadap Depan</button>
+          <button class="btn-sm" onclick="control3D('gesture', 'wave')">Gestur Sapa</button>
+          <button class="btn-sm" onclick="control3D('rotate', 90)">Putar 90°</button>
+          <button class="btn-sm" onclick="control3D('reset', '')">Reset Posisi</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Status Sistem Lokal</span>
+          <span class="pill busy" id="sys-pill">MEMUAT</span>
+        </div>
+        <div class="kv-list">
+          <div class="kv-row"><span class="kv-label">LLM Lokal</span><span class="kv-val" id="kv-model">Menghubungkan...</span></div>
+          <div class="kv-row"><span class="kv-label">GPU</span><span class="kv-val" id="kv-gpu">Mendeteksi...</span></div>
+          <div class="kv-row"><span class="kv-label">Karakter 3D</span><span class="kv-val" id="kv-3d">Standby</span></div>
+          <div class="kv-row"><span class="kv-label">Mikrofon</span><span class="kv-val" id="kv-mic">-</span></div>
+          <div class="kv-row"><span class="kv-label">Speaker</span><span class="kv-val" id="kv-spk">-</span></div>
+          <div class="kv-row"><span class="kv-label">Data Pasar</span><span class="kv-val" id="kv-data">-</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="chips">
+          <button class="chip" onclick="quickAsk('BTC H1 sekarang gimana?')">BTC H1</button>
+          <button class="chip" onclick="quickAsk('ETH H1 sekarang gimana?')">ETH H1</button>
+          <button class="chip" onclick="quickAsk('/stocks coverage')">Cakupan IDX</button>
+          <button class="chip" onclick="quickAsk('/macro')">Makro BI &amp; Global</button>
+          <button class="chip" onclick="quickAsk('/hardware')">Hardware</button>
+          <button class="chip" onclick="quickAsk('/status')">Status JSON</button>
+        </div>
+        <div class="top-actions">
+          <button class="btn-sm" onclick="openCLI()">Buka Terminal CLI</button>
+          <button class="btn-sm" onclick="openLogs()">Folder Log</button>
+        </div>
+      </header>
+
+      <section class="chat-scroll" id="chat-feed">
+        <div class="welcome-banner">
+          <h2>OpenBagus Desktop GUI &amp; Bagusmax 3D Siap Digunakan</h2>
+          <p>
+            Aset 3D autentik Codex (<b>White Anatomy V4.1</b> untuk mode FAST dan <b>Armored Hero V1.1</b> untuk mode DEEP)
+            serta AI lokal Ollama berjalan penuh di laptop Anda. Klik <b>Mulai Sesi Live (Suara + 3D)</b> untuk berbicara langsung
+            dalam Bahasa Indonesia, atau ketik pertanyaan riset kripto/saham IDX di bawah.
+          </p>
+        </div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div class="composer">
+          <textarea id="prompt-input" rows="1" placeholder="Ketik pesan ke OpenBagus / Bagusmax atau perintah (/stocks, /macro, /chart BTC, /bagusmax)..."></textarea>
+          <button id="send-btn" onclick="submitPrompt()">Kirim</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    let lastMsgCount = 0;
+    let isBusy = false;
+    let liveActive = false;
+    let companionActive = false;
+    let currentMuted = false;
+    let pollTimer = null;
+
+    function api() {
+      return (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatSafe(text) {
+      let safe = escapeHtml(text);
+      safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>");
+      return safe;
+    }
+
+    function renderMessages(messages) {
+      if (!Array.isArray(messages) || messages.length === lastMsgCount) return;
+      const feed = document.getElementById("chat-feed");
+      const atBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 80;
+      for (let i = lastMsgCount; i < messages.length; i++) {
+        const m = messages[i];
+        const wrap = document.createElement("div");
+        wrap.className = "msg " + (m.role || "assistant");
+
+        const meta = document.createElement("div");
+        meta.className = "msg-meta";
+        const parts = [m.label || (m.role === "user" ? "Anda" : "OpenBagus")];
+        if (m.meta) parts.push(m.meta);
+        if (m.time) parts.push(m.time);
+        meta.textContent = parts.join(" • ");
+
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        bubble.innerHTML = formatSafe(m.content || "");
+
+        wrap.appendChild(meta);
+        wrap.appendChild(bubble);
+        feed.appendChild(wrap);
+      }
+      lastMsgCount = messages.length;
+      if (atBottom || messages.length <= 3) {
+        feed.scrollTop = feed.scrollHeight;
+      }
+    }
+
+    function applyState(st) {
+      if (!st) return;
+      const mode = (st.mode || "FAST").toUpperCase();
+      const isDeep = mode.includes("DEEP");
+      document.getElementById("mode-pill").textContent = isDeep ? "DEEP" : "FAST";
+      document.getElementById("btn-mode-fast").classList.toggle("active", !isDeep);
+      document.getElementById("btn-mode-deep").classList.toggle("active", isDeep);
+
+      const boot = st.startup || {};
+      const sysPill = document.getElementById("sys-pill");
+      const bState = boot.state || "STARTING";
+      sysPill.textContent = bState;
+      sysPill.className = "pill " + (bState === "READY" ? "ready" : (bState === "BLOCKED" ? "err" : (bState === "DEGRADED_READY" ? "warn" : "busy")));
+
+      document.getElementById("kv-model").textContent = boot.model ? `${boot.model} (${boot.warmup_done ? "Warm" : "Loading..."})` : "Menghubungkan...";
+      const hw = boot.hardware || {};
+      document.getElementById("kv-gpu").textContent = hw.gpu_name || "CPU";
+      document.getElementById("kv-mic").textContent = st.mic_status || boot.microphone || "-";
+      document.getElementById("kv-spk").textContent = st.speaker_status || boot.speaker || "-";
+      document.getElementById("kv-data").textContent = boot.financial_data || "-";
+
+      companionActive = !!st.companion_active;
+      liveActive = !!st.live_running;
+      currentMuted = !!st.mic_muted;
+
+      document.getElementById("kv-3d").textContent = companionActive
+        ? `AKTIF (${st.character_form || "WHITE"})`
+        : `Standby (${st.character_form || "WHITE"})`;
+
+      const livePill = document.getElementById("live-pill");
+      const liveBtn = document.getElementById("btn-live-toggle");
+      if (st.live_transitioning) {
+        livePill.textContent = "MENYIAPKAN...";
+        livePill.className = "pill busy";
+        liveBtn.disabled = true;
+        liveBtn.textContent = "Menyiapkan 3D & Audio...";
+      } else if (liveActive) {
+        livePill.textContent = st.listening ? "MENDENGARKAN" : "LIVE";
+        livePill.className = "pill ready";
+        liveBtn.disabled = false;
+        liveBtn.className = "btn-primary live";
+        liveBtn.textContent = "Hentikan Sesi Live";
+      } else {
+        livePill.textContent = companionActive ? "3D AKTIF" : "STANDBY";
+        livePill.className = companionActive ? "pill ready" : "pill";
+        liveBtn.disabled = false;
+        liveBtn.className = "btn-primary";
+        liveBtn.textContent = "Mulai Sesi Live (Suara + 3D)";
+      }
+
+      const btn3d = document.getElementById("btn-3d-toggle");
+      btn3d.textContent = companionActive ? "Tutup 3D" : "Buka 3D Saja";
+      btn3d.classList.toggle("active", companionActive);
+
+      const btnMute = document.getElementById("btn-mute");
+      btnMute.textContent = currentMuted ? "Unmute Mic" : "Mute Mic";
+      btnMute.classList.toggle("active", currentMuted);
+      btnMute.disabled = !liveActive;
+
+      isBusy = !!st.is_busy;
+      document.getElementById("send-btn").disabled = isBusy;
+      document.getElementById("send-btn").textContent = isBusy ? "Memproses..." : "Kirim";
+
+      renderMessages(st.messages || []);
+    }
+
+    async function refreshState() {
+      const bridge = api();
+      if (!bridge) return;
+      try {
+        const st = await bridge.get_state();
+        applyState(st);
+      } catch (e) {}
+    }
+
+    async function submitPrompt() {
+      const el = document.getElementById("prompt-input");
+      const text = el.value.trim();
+      if (!text || isBusy) return;
+      const bridge = api();
+      if (!bridge) return;
+      el.value = "";
+      el.style.height = "auto";
+      await bridge.send_chat(text);
+      await refreshState();
+    }
+
+    function quickAsk(text) {
+      document.getElementById("prompt-input").value = text;
+      submitPrompt();
+    }
+
+    async function setMode(mode) {
+      const bridge = api();
+      if (bridge) {
+        await bridge.set_mode(mode);
+        await refreshState();
+      }
+    }
+
+    async function toggleLiveSession() {
+      const bridge = api();
+      if (!bridge) return;
+      if (liveActive) {
+        await bridge.stop_live_session();
+      } else {
+        await bridge.start_live_session();
+      }
+      await refreshState();
+    }
+
+    async function toggle3DCompanion() {
+      const bridge = api();
+      if (!bridge) return;
+      await bridge.toggle_companion_only();
+      await refreshState();
+    }
+
+    async function toggleMute() {
+      const bridge = api();
+      if (bridge) {
+        await bridge.toggle_mute();
+        await refreshState();
+      }
+    }
+
+    async function stopSpeaking() {
+      const bridge = api();
+      if (bridge) {
+        await bridge.stop_speaking();
+        await refreshState();
+      }
+    }
+
+    async function testVoice() {
+      const bridge = api();
+      if (bridge) {
+        await bridge.test_voice();
+        await refreshState();
+      }
+    }
+
+    async function control3D(action, val) {
+      const bridge = api();
+      if (bridge) {
+        await bridge.control_companion(action, val);
+        await refreshState();
+      }
+    }
+
+    async function openCLI() {
+      const bridge = api();
+      if (bridge) await bridge.open_cli_terminal();
+    }
+
+    async function openLogs() {
+      const bridge = api();
+      if (bridge) await bridge.open_logs_folder();
+    }
+
+    const inputEl = document.getElementById("prompt-input");
+    inputEl.addEventListener("input", () => {
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(120, inputEl.scrollHeight) + "px";
+    });
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submitPrompt();
+      }
+    });
+
+    function bootPoll() {
+      refreshState();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(refreshState, 350);
+    }
+
+    window.refreshState = refreshState;
+    window.addEventListener("pywebviewready", bootPoll);
+    window.addEventListener("DOMContentLoaded", () => {
+      if (api()) bootPoll();
+    });
+  </script>
+</body>
+</html>

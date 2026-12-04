@@ -164,7 +164,11 @@ class TestBagusmaxV541LiveCorrectness(unittest.TestCase):
         # 1. NOT_STARTED baseline
         st = self.coord.status()
         self.assertEqual(st.state, "NOT_STARTED")
-        self.assertEqual(st.mic_status, "STANDBY — Microphone (Realtek USB2.0 Audio)" if "Microphone" in st.mic_status else st.mic_status)
+        default_in = AudioDeviceManager.get_default_input_device()
+        if default_in is not None:
+            self.assertEqual(st.mic_status, f"STANDBY — {default_in.name}")
+        else:
+            self.assertEqual(st.mic_status, "NOT_STARTED")
 
         # 2. FAILED output device
         with patch("openbagus.voice.audio_devices.AudioDeviceManager.get_default_output_device", return_value=None):
