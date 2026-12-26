@@ -117,7 +117,7 @@ def main():
         report = json.loads((profile / "OpenBagus/logs/startup.json").read_text(encoding="utf-8"))
         state = status()
         record(["F01", "F02", "F05"], str(executable), "Frozen application with external canonical models, independent of cwd and developer venv",
-               startup, state, report["load_probe_seconds"], report["frozen"] and Path(report["models"]) == Path("E:/Projects/OpenBagus/models"))
+               startup, state, report["load_probe_seconds"], report["frozen"] and Path(report["models"]) == Path("E:/Projects/Tools Windows/OpenBagus/models"))
         if args.offline:
             check(["F04"], "Jelaskan arti kata ramah dalam satu kalimat.", "Local inference works with external HTTP blocked",
                   lambda o,s: bool(o.strip()) and s["provider"].startswith("OLLAMA") and "DEGRADED_READY" in startup)

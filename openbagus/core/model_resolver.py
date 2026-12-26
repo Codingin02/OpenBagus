@@ -2,7 +2,7 @@
 
 Enforces Master Directive V5.1 single-source-of-truth:
 All operational weights and runtime caches resolve to the canonical repository:
-    E:\\Projects\\OpenBagus\\models
+    E:\\Projects\\Tools Windows\\OpenBagus\\models
 
 Provides strict path traversal protection, configuration verification,
 checksum validation, offline safety, and multi-worktree isolation.
@@ -19,7 +19,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-CANONICAL_DEFAULT_REPO = Path("E:/Projects/OpenBagus")
+CANONICAL_DEFAULT_REPO = Path("E:/Projects/Tools Windows/OpenBagus")
 CANONICAL_MODELS_DIR = CANONICAL_DEFAULT_REPO / "models"
 
 
@@ -56,7 +56,7 @@ class ModelResolver:
         Precedence:
         1. Explicit override argument
         2. OPENBAGUS_MODEL_DIR environment variable
-        3. Canonical default E:/Projects/OpenBagus/models if existing
+        3. Canonical default E:/Projects/Tools Windows/OpenBagus/models if existing
         4. Sibling repository detection if running in a worktree (e.g. OpenBagus-Voice)
         5. Traverse upward from current file to find OpenBagus repository root
         """
@@ -71,19 +71,19 @@ class ModelResolver:
             if p.is_dir():
                 return p
 
-        # Check canonical standard repository
-        if CANONICAL_MODELS_DIR.is_dir():
-            return CANONICAL_MODELS_DIR.resolve()
-
-        # Worktree sibling detection (e.g. from E:/Projects/OpenBagus-Voice)
+        # Check current repository/worktree root first so moving the folder never breaks discovery
         current = Path(__file__).resolve()
         for parent in current.parents:
+            candidate = parent / "models"
+            if candidate.is_dir() and ((candidate / "llm").is_dir() or (candidate / "asr").is_dir()):
+                return candidate.resolve()
             sibling = parent.parent / "OpenBagus" / "models"
             if sibling.is_dir():
                 return sibling.resolve()
-            candidate = parent / "models"
-            if candidate.is_dir():
-                return candidate.resolve()
+
+        # Check canonical standard repository
+        if CANONICAL_MODELS_DIR.is_dir():
+            return CANONICAL_MODELS_DIR.resolve()
 
         # Fallback to CANONICAL_MODELS_DIR even if pending creation
         return CANONICAL_MODELS_DIR.resolve()

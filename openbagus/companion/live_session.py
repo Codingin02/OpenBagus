@@ -258,7 +258,7 @@ class BagusmaxLiveSessionCoordinator:
                 try:
                     avail = prov.is_available()
                     info = prov.get_model_info()
-                    m_name = info.get("model_name", "qwen3.5:2b-q4_K_M")
+                    m_name = info.get("model_name", "Qwen3-4B-Q4_K_M.gguf")
                     p_name = prov.get_provider_name()
                     if avail:
                         ai_str = f"READY — {p_name} ({m_name})"

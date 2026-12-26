@@ -13,9 +13,12 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from openbagus.ai.providers.base import ChatMessage
+from openbagus.ai.providers.llama_server import LlamaServerProvider
 from openbagus.cli import OpenBagusShell
 from openbagus.companion.controller import CompanionController, IPC_HOST, IPC_PORT
 from openbagus.gui.app import OpenBagusDesktopAPI, _start_focus_listener, send_focus_to_running_gui
+from openbagus.intelligence.local_language import get_llama_server_exe
 from openbagus.voice.asr_engine import _register_nvidia_dll_paths
 
 
@@ -32,13 +35,13 @@ class TestDesktopGUIAndLaunch(unittest.TestCase):
         shell = OpenBagusShell()
         api = OpenBagusDesktopAPI(
             shell=shell,
-            startup_report={"state": "READY", "model": "qwen3.5:2b-q4_K_M", "warmup_done": True},
+            startup_report={"state": "READY", "model": "Qwen3-4B-Q4_K_M.gguf", "warmup_done": True},
             auto_launch_companion=False,
         )
         st = api.get_state()
         self.assertIn("startup", st)
         self.assertTrue(st["startup"]["warmup_done"])
-        self.assertEqual(st["startup"]["model"], "qwen3.5:2b-q4_K_M")
+        self.assertEqual(st["startup"]["model"], "Qwen3-4B-Q4_K_M.gguf")
 
         api._append_message("user", "Halo Bagusmax")
         api._append_message("assistant", "Halo, ada yang bisa saya bantu?")
@@ -46,6 +49,51 @@ class TestDesktopGUIAndLaunch(unittest.TestCase):
         self.assertEqual(len(st_after["messages"]), 2)
         self.assertEqual(st_after["messages"][0]["role"], "user")
         self.assertEqual(st_after["messages"][1]["content"], "Halo, ada yang bisa saya bantu?")
+
+    def test_notify_ui_skips_after_mark_closing(self):
+        shell = OpenBagusShell()
+        api = OpenBagusDesktopAPI(shell=shell, auto_launch_companion=False)
+        mock_win = MagicMock()
+        api.attach_window(mock_win)
+        api._notify_ui()
+        self.assertEqual(mock_win.evaluate_js.call_count, 1)
+        api.mark_closing()
+        api._notify_ui()
+        self.assertEqual(mock_win.evaluate_js.call_count, 1)
+
+    def test_get_llama_server_exe_prefers_frozen_bundle_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundled = Path(tmp) / "llama_server" / ("llama-server.exe" if os.name == "nt" else "llama-server")
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(b"exe")
+            with patch.dict(os.environ, {}, clear=False), \
+                 patch.object(sys, "frozen", True, create=True), \
+                 patch.object(sys, "_MEIPASS", tmp, create=True):
+                os.environ.pop("OPENBAGUS_LLAMA_SERVER", None)
+                os.environ.pop("OPENBAGUS_LLAMA_CLI", None)
+                self.assertEqual(get_llama_server_exe(), bundled)
+
+    def test_llama_server_provider_enable_thinking_and_reasoning_trace(self):
+        fake_resp = MagicMock()
+        fake_resp.__enter__.return_value.read.return_value = json.dumps({
+            "model": "Qwen3-4B-Q4_K_M.gguf",
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {
+                    "content": "IHSG adalah indeks saham gabungan.",
+                    "reasoning_content": "Internal deep analysis trace.",
+                },
+            }],
+            "usage": {"completion_tokens": 12},
+        }).encode("utf-8")
+        p = LlamaServerProvider(server_bin=Path("llama-server.exe"), model_path=Path("Qwen3-4B-Q4_K_M.gguf"), think=True)
+        with patch.object(p, "_ensure_server", return_value=49999), \
+             patch("openbagus.ai.providers.llama_server.urllib.request.urlopen", return_value=fake_resp) as urlopen:
+            res = p.generate([ChatMessage(role="user", content="Apa itu IHSG?")])
+        sent = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+        self.assertTrue(sent["chat_template_kwargs"]["enable_thinking"])
+        self.assertEqual(res.content, "IHSG adalah indeks saham gabungan.")
+        self.assertEqual(getattr(res, "thinking_trace", ""), "Internal deep analysis trace.")
 
     def test_single_instance_focus_listener_roundtrip(self):
         focused = [False]
@@ -79,9 +127,11 @@ class TestDesktopGUIAndLaunch(unittest.TestCase):
 
     def test_frozen_nvidia_cuda_dll_paths_registered(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cuda_dir = Path(tmp) / "ollama" / "lib" / "ollama" / "cuda_v12"
+            cuda_dir = Path(tmp) / "nvidia" / "cublas" / "bin"
+            llama_dir = Path(tmp) / "llama_server"
             ct2_dir = Path(tmp) / "ctranslate2"
             cuda_dir.mkdir(parents=True)
+            llama_dir.mkdir(parents=True)
             ct2_dir.mkdir(parents=True)
             old_path = os.environ.get("PATH", "")
             try:
@@ -89,6 +139,7 @@ class TestDesktopGUIAndLaunch(unittest.TestCase):
                     _register_nvidia_dll_paths()
                 new_path = os.environ.get("PATH", "")
                 self.assertIn(str(cuda_dir), new_path)
+                self.assertIn(str(llama_dir), new_path)
                 self.assertIn(str(ct2_dir), new_path)
             finally:
                 os.environ["PATH"] = old_path

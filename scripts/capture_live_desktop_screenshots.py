@@ -85,7 +85,7 @@ def main() -> None:
         "Windows PowerShell",
         "Copyright (C) Microsoft Corporation. All rights reserved.",
         "",
-        "PS E:\\Projects\\OpenBagus> uv run python -m openbagus.cli",
+        "PS E:\\Projects\\Tools Windows\\OpenBagus> uv run python -m openbagus.cli",
         "+----------------------------------------------+",
         "|        OpenBagus AI Research Terminal        |",
         "+----------------------------------------------+",

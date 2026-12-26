@@ -11,10 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from openbagus.intelligence.local_language import (
-    BIN_DIR,
-    LLAMA_SERVER_EXE,
-    LOCAL_RUNTIME_DIR,
     MODELS_DIR,
+    get_llama_server_exe,
 )
 
 
@@ -117,10 +115,11 @@ class HardwareDetector:
         # llama-server detection
         llama_path = None
         llama_ver = None
-        if LLAMA_SERVER_EXE.is_file():
-            llama_path = str(LLAMA_SERVER_EXE)
+        llama_exe = get_llama_server_exe()
+        if llama_exe.is_file():
+            llama_path = str(llama_exe)
             try:
-                ver_out = subprocess.check_output([str(LLAMA_SERVER_EXE), "--version"], timeout=3, text=True, errors="replace")
+                ver_out = subprocess.check_output([str(llama_exe), "--version"], timeout=3, text=True, errors="replace")
                 llama_ver = ver_out.strip().split("\n")[0]
             except Exception:
                 llama_ver = "llama.cpp server"
@@ -128,17 +127,32 @@ class HardwareDetector:
             llama_path = shutil.which("llama-server")
             llama_ver = "system llama-server"
 
-        # Ollama detection
+        # Ollama detection (optional legacy check)
         ollama_path = shutil.which("ollama")
         if not ollama_path:
             alt_ollama = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
             if alt_ollama.is_file():
                 ollama_path = str(alt_ollama)
 
-        # Local model discovery
+        # Local GGUF model discovery
         models: list[dict[str, Any]] = []
-        if MODELS_DIR.is_dir():
-            for f in MODELS_DIR.glob("*.gguf"):
+        seen_paths: set[Path] = set()
+        search_dirs: list[Path] = []
+        try:
+            from openbagus.core.model_resolver import get_model_resolver
+            resolved_models = get_model_resolver().models_dir
+            search_dirs.extend([resolved_models / "llm" / "fast", resolved_models])
+        except Exception:
+            pass
+        search_dirs.append(MODELS_DIR)
+        for d in search_dirs:
+            if not d.is_dir():
+                continue
+            for f in d.glob("*.gguf"):
+                rf = f.resolve()
+                if rf in seen_paths:
+                    continue
+                seen_paths.add(rf)
                 size_mb = f.stat().st_size / (1024 * 1024)
                 models.append({
                     "name": f.name,

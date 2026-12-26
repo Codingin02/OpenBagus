@@ -41,12 +41,17 @@ class OpenBagusDesktopAPI:
         self._is_busy: bool = False
         self._live_transitioning: bool = False
         self._window: Any = None
+        self._closing: bool = False
         self._warmup_callback = warmup_callback
         self._auto_launch_companion = auto_launch_companion
         self._companion_requested_close = False
 
     def attach_window(self, window: Any) -> None:
         self._window = window
+
+    def mark_closing(self) -> None:
+        self._closing = True
+        self._window = None
 
     def _append_message(
         self,
@@ -73,6 +78,8 @@ class OpenBagusDesktopAPI:
         self._notify_ui()
 
     def _notify_ui(self) -> None:
+        if self._closing:
+            return
         win = self._window
         if win is None:
             return
@@ -515,6 +522,7 @@ def launch_desktop_gui(
         api.start_background_initialization()
 
     def _on_closing() -> None:
+        api.mark_closing()
         try:
             shell._shutdown_live_services()
         except Exception:

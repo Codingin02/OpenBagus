@@ -277,3 +277,22 @@ Running `_installed/OpenBagus/OpenBagus.exe --internal-companion-renderer --port
   - `OpenBagus-CLI.exe --diagnostics` exited `0` (`state: READY`, `cuda_available: true`, `microphone: READY`, `speaker: READY`).
   - Installed `OpenBagus.exe` launched Desktop GUI + Codex 3D `BAGUSMAX 3D Companion`, completed background warmup (`load_probe_seconds: 5.722`), handled second-instance focus handoff cleanly (`exit=0`, `0.36s`), and exited cleanly via `WM_CLOSE` with zero leftover processes or bound port `7432`.
   - Installed `OpenBagus-CLI.exe` `/mode fast` + `/bagusmax` initialized `WHITE` + `faster-whisper (CUDA int8_float16)` cleanly with zero `cublas64_12.dll` errors.
+
+
+---
+
+## Single-Model `llama-server` Migration & Moved-Path Portability Update (`E:\Projects\Tools Windows\OpenBagus`)
+
+- **Unified Local Runtime (`openbagus/bootstrap.py`, `openbagus/ai/providers/llama_server.py`, `openbagus/ai/providers/manager.py`, `openbagus/intelligence/local_language.py`):**
+  - Removed all runtime dependencies on Ollama (`ollama.exe`, `models/ollama` manifests/blobs).
+  - Standardized both `FAST` (`enable_thinking=False`) and `DEEP_REASONING` (`enable_thinking=True`) on one resident `Qwen3-4B-Q4_K_M.gguf` model served over loopback by bundled `llama-server.exe` (`--reasoning auto --reasoning-format deepseek -ngl all --fit on`), with `SetDllDirectoryW(None)` isolation and Windows `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` lifecycle ownership.
+- **Path-Move Portability (`openbagus/core/model_resolver.py`, `openbagus/bootstrap.py`, `openbagus/ai/runtime/hardware.py`, `packaging/windows/OpenBagus.iss`, `packaging/windows/build.py`):**
+  - Updated repository/package defaults and auto-discovery so moving the workspace to `E:\Projects\Tools Windows\OpenBagus` (or anywhere else) resolves `models/`, `runtime/llama_server/`, and bundled `_internal/` binaries portably without breaking on stale config paths.
+- **Self-Contained PyInstaller Bundle (`packaging/windows/OpenBagus.spec`, `openbagus/voice/asr_engine.py`):**
+  - Removed `Ollama` bundling and instead bundled `llama_server/` (`llama-server.exe` + CUDA 13 DLLs) plus minimal `nvidia/cublas/bin/` (`cublas64_12.dll`, `cublasLt64_12.dll`) for `faster-whisper` CUDA acceleration.
+- **Clean WebView2 Shutdown (`openbagus/gui/app.py`, `openbagus/gui/ui.html`):**
+  - Guarded UI state polling with sequential `setTimeout`, `beforeunload`/`pagehide` cancellation (`window.stopPolling`), and `api.mark_closing()` so closing `OpenBagus.exe` leaves zero `WebView2 ObjectDisposedException` tracebacks and zero leaked processes.
+- **Rebuilt Installer (`E:\Projects\Tools Windows\OpenBagus\release\OpenBagus-Setup.exe`):**
+  - Size: `1,754,196,432 bytes`
+  - SHA-256: `6cfd69ed6aed63b1433d05aeed706df4e2e2df18e0eaa2b350e90c6eef7359ac`
+  - Verified live on installed `OpenBagus.exe` (Desktop GUI + Codex Armored 3D + `Qwen3-4B-Q4_K_M.gguf (Warm)` + clean `WM_CLOSE` exit `0`, zero `application.log` errors, zero stray processes, port `7432` freed).

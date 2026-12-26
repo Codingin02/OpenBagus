@@ -11,11 +11,11 @@ from datetime import datetime, timezone
 
 
 def main():
+    root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser()
     parser.add_argument("--inno", type=Path, required=True)
-    parser.add_argument("--release", type=Path, default=Path("E:/Projects/OpenBagus/release"))
+    parser.add_argument("--release", type=Path, default=root / "release")
     arguments = parser.parse_args()
-    root = Path(__file__).resolve().parents[2]
     release = arguments.release.resolve()
     release.mkdir(parents=True, exist_ok=True)
     log_path = root / "reports/runtime/release/build.log"
@@ -35,7 +35,7 @@ def main():
                 "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
                 "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True).strip()),
                 "installer": installer.name, "size_bytes": installer.stat().st_size, "sha256": digest,
-                "models_bundled": False, "canonical_models": "E:/Projects/OpenBagus/models",
+                "models_bundled": False, "canonical_models": str((root / "models").resolve()).replace("\\", "/"),
                 "signed": False, "acceptance": "REVIEW_REQUIRED",
                 "packaging": {name: importlib.metadata.version(name) for name in ("pyinstaller", "pyinstaller-hooks-contrib")}}
     (release / "release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")

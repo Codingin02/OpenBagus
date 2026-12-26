@@ -415,11 +415,11 @@
         <div class="mode-switch">
           <button class="mode-btn active" id="btn-mode-fast" onclick="setMode('FAST')">
             FAST
-            <span class="mode-sub">Qwen3.5 2B • White</span>
+            <span class="mode-sub">Qwen3-4B Cepat • White</span>
           </button>
           <button class="mode-btn" id="btn-mode-deep" onclick="setMode('DEEP_REASONING')">
             DEEP
-            <span class="mode-sub">Qwen3.5 4B • Armored</span>
+            <span class="mode-sub">Qwen3-4B Deep • Armored</span>
           </button>
         </div>
       </div>
@@ -484,7 +484,7 @@
           <h2>OpenBagus Desktop GUI &amp; Bagusmax 3D Siap Digunakan</h2>
           <p>
             Aset 3D autentik Codex (<b>White Anatomy V4.1</b> untuk mode FAST dan <b>Armored Hero V1.1</b> untuk mode DEEP)
-            serta AI lokal Ollama berjalan penuh di laptop Anda. Klik <b>Mulai Sesi Live (Suara + 3D)</b> untuk berbicara langsung
+            serta AI lokal <b>llama-server (Qwen3-4B Q4_K_M)</b> berjalan penuh di perangkat Anda. Klik <b>Mulai Sesi Live (Suara + 3D)</b> untuk berbicara langsung
             dalam Bahasa Indonesia, atau ketik pertanyaan riset kripto/saham IDX di bawah.
           </p>
         </div>
@@ -506,6 +506,18 @@
     let companionActive = false;
     let currentMuted = false;
     let pollTimer = null;
+    let isClosing = false;
+    let pollingInFlight = false;
+
+    window.stopPolling = function () {
+      isClosing = true;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    };
+    window.addEventListener("beforeunload", window.stopPolling);
+    window.addEventListener("pagehide", window.stopPolling);
 
     function api() {
       return (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
@@ -623,12 +635,16 @@
     }
 
     async function refreshState() {
+      if (isClosing || pollingInFlight) return;
       const bridge = api();
       if (!bridge) return;
+      pollingInFlight = true;
       try {
         const st = await bridge.get_state();
-        applyState(st);
-      } catch (e) {}
+        if (!isClosing) applyState(st);
+      } catch (e) {} finally {
+        pollingInFlight = false;
+      }
     }
 
     async function submitPrompt() {
@@ -729,9 +745,16 @@
     });
 
     function bootPoll() {
-      refreshState();
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(refreshState, 350);
+      if (isClosing) return;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      refreshState().finally(() => {
+        if (!isClosing) {
+          pollTimer = setTimeout(bootPoll, 800);
+        }
+      });
     }
 
     window.refreshState = refreshState;

@@ -118,7 +118,7 @@ if ($ActualSha256 -ne $ExpectedSha256.ToLower()) {
 Write-Host "[OK] SHA-256 matched upstream HuggingFace release!" -ForegroundColor Green
 
 # Validate JSON config using Python (Piper phoneme dicts have case-sensitive keys like 'x' and 'X')
-$PythonExe = "E:\Projects\OpenBagus\.venv\Scripts\python.exe"
+$PythonExe = "E:\Projects\Tools Windows\OpenBagus\.venv\Scripts\python.exe"
 $ValidateJsonCmd = @"
 import json, sys
 try:
@@ -141,7 +141,7 @@ if ($LASTEXITCODE -ne 0) {
 # STEP 4: ONNX Runtime Load & Synthesis Verification
 # ------------------------------------------------------------------
 Write-Host "`n--- STEP 4: Model Synthesis & Audio Hardware Verification ---" -ForegroundColor Yellow
-$PythonExe = "E:\Projects\OpenBagus\.venv\Scripts\python.exe"
+$PythonExe = "E:\Projects\Tools Windows\OpenBagus\.venv\Scripts\python.exe"
 
 $VerifyScript = @"
 import sys, os, wave, io, time

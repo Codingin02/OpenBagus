@@ -111,17 +111,57 @@ LOCAL_RUNTIME_DIR = get_local_appdata_dir()
 MODELS_DIR = LOCAL_RUNTIME_DIR / "models"
 BIN_DIR = LOCAL_RUNTIME_DIR / "bin"
 CACHE_DIR = LOCAL_RUNTIME_DIR / "cache"
+MODEL_NAME = "Qwen3-4B-Q4_K_M.gguf"
+
+
+def get_llama_server_exe() -> Path:
+    """Resolve the packaged, repo-local, or AppData llama-server executable."""
+    exe_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    custom = os.environ.get("OPENBAGUS_LLAMA_SERVER") or os.environ.get("OPENBAGUS_LLAMA_CLI")
+    if custom:
+        return Path(custom)
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            candidates.append(Path(meipass) / "llama_server" / exe_name)
+        candidates.append(Path(sys.executable).resolve().parent / "llama_server" / exe_name)
+    try:
+        candidates.append(get_repo_root() / "runtime" / "llama_server" / exe_name)
+    except Exception:
+        pass
+    candidates.append(BIN_DIR / exe_name)
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    found = shutil.which("llama-server")
+    if found:
+        return Path(found)
+    return BIN_DIR / exe_name
+
+
 def get_canonical_model_file() -> Path:
+    env_dir = os.environ.get("OPENBAGUS_MODEL_DIR")
+    if env_dir:
+        base = Path(env_dir)
+        for cand in (base / "llm" / "fast" / MODEL_NAME, base / MODEL_NAME):
+            if cand.is_file():
+                return cand
     try:
         from openbagus.core.model_resolver import get_model_resolver
-        return get_model_resolver().get_llm_fast_path()
+        path = get_model_resolver().get_llm_fast_path()
+        if path.is_file():
+            return path
     except Exception:
+        pass
+    if (MODELS_DIR / MODEL_NAME).is_file():
         return MODELS_DIR / MODEL_NAME
+    return get_repo_root() / "models" / "llm" / "fast" / MODEL_NAME
 
-MODEL_NAME = "Qwen3-4B-Q4_K_M.gguf"
+
 MODEL_FILE = get_canonical_model_file()
 OLD_MODEL_FILE = MODELS_DIR / "Qwen3-0.6B-Q8_0.gguf"
-LLAMA_SERVER_EXE = BIN_DIR / ("llama-server.exe" if os.name == "nt" else "llama-server")
+LLAMA_SERVER_EXE = get_llama_server_exe()
 
 QWEN3_SHA256 = "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
 MODEL_REPOSITORY = "Qwen/Qwen3-4B-GGUF"
@@ -197,16 +237,83 @@ class _ManagedLlamaServer:
     _signature: tuple[str, str] | None = None
     _port: int | None = None
     _backend = "CPU"
+    _job_handle: Any = None
+
+    @classmethod
+    def _attach_job_object(cls, process: Any) -> None:
+        if os.name != "nt":
+            return
+        raw_handle = getattr(process, "_handle", None)
+        if not isinstance(raw_handle, int):
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateJobObjectW.restype = wintypes.HANDLE
+            kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            job = kernel.CreateJobObjectW(None, None)
+            if not job:
+                return
+            limits = ctypes.create_string_buffer(144)
+            ctypes.c_uint32.from_buffer(limits, 16).value = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if kernel.SetInformationJobObject(job, 9, limits, len(limits)) and kernel.AssignProcessToJobObject(job, raw_handle):
+                cls._job_handle = job
+            else:
+                kernel.CloseHandle(ctypes.c_void_p(job))
+        except Exception:
+            pass
+
+    @classmethod
+    def _spawn_server_process(cls, command: list[str], cwd: Path | None = None) -> subprocess.Popen[str]:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        reset_dll = bool(getattr(sys, "frozen", False) and os.name == "nt")
+        if reset_dll:
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        try:
+            kwargs: dict[str, Any] = {
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+                "text": True,
+                "env": _safe_subprocess_env(),
+                "creationflags": creationflags,
+            }
+            if cwd is not None and cwd.is_dir():
+                kwargs["cwd"] = str(cwd)
+            return subprocess.Popen(command, **kwargs)
+        finally:
+            if reset_dll:
+                import ctypes
+                meipass = getattr(sys, "_MEIPASS", "")
+                if meipass:
+                    ctypes.windll.kernel32.SetDllDirectoryW(str(meipass))
 
     @classmethod
     def detect_backend(cls, server_bin: Path) -> str:
         if not server_bin.is_file():
             return "UNAVAILABLE"
         try:
-            result = subprocess.run(
-                [str(server_bin), "--list-devices"], capture_output=True, text=True,
-                timeout=10, encoding="utf-8", errors="replace", env=_safe_subprocess_env(),
-            )
+            reset_dll = bool(getattr(sys, "frozen", False) and os.name == "nt")
+            if reset_dll:
+                import ctypes
+                ctypes.windll.kernel32.SetDllDirectoryW(None)
+            try:
+                result = subprocess.run(
+                    [str(server_bin), "--list-devices"], capture_output=True, text=True,
+                    timeout=10, encoding="utf-8", errors="replace", env=_safe_subprocess_env(),
+                    cwd=str(server_bin.parent) if server_bin.parent.is_dir() else None,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+                )
+            finally:
+                if reset_dll:
+                    import ctypes
+                    meipass = getattr(sys, "_MEIPASS", "")
+                    if meipass:
+                        ctypes.windll.kernel32.SetDllDirectoryW(str(meipass))
             output = (result.stdout + result.stderr).upper()
             if "CUDA" in output or "NVIDIA" in output:
                 return "CUDA"
@@ -228,21 +335,17 @@ class _ManagedLlamaServer:
                 sock.bind(("127.0.0.1", 0))
                 port = int(sock.getsockname()[1])
             command = [
-                str(server_bin), "-m", str(model_path), "-c", "16384", "--host", "127.0.0.1",
+                str(server_bin), "-m", str(model_path), "-c", "8192", "--host", "127.0.0.1",
                 "--port", str(port), "--no-webui", "--flash-attn", "auto",
-                "--reasoning", "off",
+                "--reasoning", "auto", "--reasoning-format", "deepseek",
             ]
             if backend in {"CUDA", "VULKAN"}:
                 command.extend(["-ngl", "all", "--fit", "on"])
             else:
                 command.extend(["-ngl", "0"])
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             try:
-                cls._process = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, text=True, env=_safe_subprocess_env(),
-                    creationflags=creationflags,
-                )
+                cls._process = cls._spawn_server_process(command, cwd=server_bin.parent)
+                cls._attach_job_object(cls._process)
                 cls._signature, cls._port, cls._backend = signature, port, backend
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
@@ -263,9 +366,11 @@ class _ManagedLlamaServer:
     @classmethod
     def stop(cls) -> None:
         process = cls._process
+        job = cls._job_handle
         cls._process = None
         cls._signature = None
         cls._port = None
+        cls._job_handle = None
         if process and process.poll() is None:
             process.terminate()
             try:
@@ -273,6 +378,12 @@ class _ManagedLlamaServer:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+        if os.name == "nt" and job:
+            try:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(job))
+            except Exception:
+                pass
 
 
 atexit.register(_ManagedLlamaServer.stop)
@@ -309,8 +420,8 @@ class LocalLanguageEngine:
         custom_model = os.environ.get("OPENBAGUS_MODEL_PATH")
         custom_llama = os.environ.get("OPENBAGUS_LLAMA_SERVER") or os.environ.get("OPENBAGUS_LLAMA_CLI")
 
-        self.model_path = Path(custom_model) if custom_model else (model_path or MODEL_FILE)
-        self.llama_bin = Path(custom_llama) if custom_llama else (llama_bin or LLAMA_SERVER_EXE)
+        self.model_path = Path(custom_model) if custom_model else (model_path or get_canonical_model_file())
+        self.llama_bin = Path(custom_llama) if custom_llama else (llama_bin or get_llama_server_exe())
         from openbagus.intelligence.puter import PuterBackend
         self.cloud = PuterBackend()
         self.selected_backend = "local"

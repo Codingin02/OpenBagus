@@ -83,34 +83,34 @@ class TestOllamaProviderConfiguration(unittest.TestCase):
 
 
 class TestProviderManagerSwitching(unittest.TestCase):
-    """Verifies sequential VRAM offload when switching between FAST and DEEP models."""
+    """Verifies unified single-model llama-server provider switching between FAST and DEEP modes."""
 
     def setUp(self) -> None:
         self.mgr = ProviderManager.get_instance()
+        self.mgr._fast_provider = None
+        self.mgr._deep_provider = None
 
     def test_get_fast_and_deep_instances(self) -> None:
         fast = self.mgr.get_fast_provider()
         deep = self.mgr.get_deep_provider()
         self.assertFalse(fast.think)
         self.assertTrue(deep.think)
-        self.assertEqual(fast.model, OLLAMA_FAST_MODEL)
-        self.assertEqual(deep.model, OLLAMA_DEEP_MODEL)
+        self.assertEqual(fast.model, "Qwen3-4B-Q4_K_M.gguf")
+        self.assertEqual(deep.model, "Qwen3-4B-Q4_K_M.gguf")
 
-    def test_switch_to_fast_unloads_deep_if_warm(self) -> None:
-        deep = self.mgr.get_deep_provider()
-        with patch.object(deep, "is_model_warm", return_value=True), \
-             patch.object(deep, "unload_model") as mock_unload:
-            fast_res = self.mgr.switch_to_fast()
-            mock_unload.assert_called_once()
-            self.assertEqual(fast_res.get_provider_name(), "OLLAMA_FAST")
-
-    def test_switch_to_deep_unloads_fast_if_warm(self) -> None:
+    def test_switch_to_fast_and_deep_uses_single_llama_server_model(self) -> None:
         fast = self.mgr.get_fast_provider()
-        with patch.object(fast, "is_model_warm", return_value=True), \
-             patch.object(fast, "unload_model") as mock_unload:
+        deep = self.mgr.get_deep_provider()
+        with patch.object(fast, "is_available", return_value=True), \
+             patch.object(fast, "get_provider_name", return_value="LLAMA_CPP_CUDA"):
+            fast_res = self.mgr.switch_to_fast()
+            self.assertEqual(fast_res.get_provider_name(), "LLAMA_CPP_CUDA")
+            self.assertFalse(fast_res.think)
+        with patch.object(deep, "is_available", return_value=True), \
+             patch.object(deep, "get_provider_name", return_value="LLAMA_CPP_CUDA"):
             deep_res = self.mgr.switch_to_deep()
-            mock_unload.assert_called_once()
-            self.assertEqual(deep_res.get_provider_name(), "OLLAMA_DEEP")
+            self.assertEqual(deep_res.get_provider_name(), "LLAMA_CPP_CUDA")
+            self.assertTrue(deep_res.think)
 
 
 class TestRuntimeProfiles(unittest.TestCase):

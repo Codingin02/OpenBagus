@@ -8,18 +8,9 @@ import logging
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 import time
-import urllib.request
-
-
-def _get_json(url, body=None, timeout=3):
-    data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.load(response)
 
 
 def _show_error_dialog(message: str) -> None:
@@ -75,11 +66,8 @@ def main() -> int:
     logging.basicConfig(filename=logs / "application.log", level=logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     report = {"state": "STARTING", "executable": sys.executable, "frozen": frozen}
-    server = None
-    server_log = None
     lock_file = None
     shell = None
-    job = None
     try:
         if os.name == "nt":
             import msvcrt
@@ -99,106 +87,89 @@ def main() -> int:
         default_voice = resources / "data/local_ai/voice_preferences.json"
         if not (user_dir / "voice_preferences.json").exists() and default_voice.is_file():
             shutil.copyfile(default_voice, user_dir / "voice_preferences.json")
-        os.environ["OPENBAGUS_MODEL_DIR"] = config.get("model_root", os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/OpenBagus/models"))
-        if not Path(os.environ["OPENBAGUS_MODEL_DIR"]).is_dir():
-            raise FileNotFoundError(f"Direktori model tidak tersedia: {os.environ['OPENBAGUS_MODEL_DIR']}")
+
+        def _has_local_weights(root_dir: Path) -> bool:
+            return root_dir.is_dir() and (
+                (root_dir / "llm" / "fast" / "Qwen3-4B-Q4_K_M.gguf").is_file()
+                or (root_dir / "Qwen3-4B-Q4_K_M.gguf").is_file()
+                or (root_dir / "asr" / "faster_whisper" / "model.bin").is_file()
+            )
+
+        candidates: list[Path] = []
+        if os.environ.get("OPENBAGUS_MODEL_DIR"):
+            candidates.append(Path(os.environ["OPENBAGUS_MODEL_DIR"]))
+        if config.get("model_root"):
+            candidates.append(Path(config["model_root"]))
+        candidates.extend([
+            app_dir / "models",
+            app_dir.parent.parent / "models",
+            resources / "models",
+            Path(__file__).resolve().parents[1] / "models",
+            user_dir / "models",
+            Path("E:/Projects/Tools Windows/OpenBagus/models"),
+        ])
+        chosen_models = next((c.resolve() for c in candidates if _has_local_weights(c)), None)
+        if chosen_models is None:
+            fallback_cfg = config.get("model_root") or str(app_dir / "models")
+            raise FileNotFoundError(
+                f"Direktori model tidak ditemukan atau belum berisi Qwen3-4B-Q4_K_M.gguf (dicek mulai: {fallback_cfg})"
+            )
+        os.environ["OPENBAGUS_MODEL_DIR"] = str(chosen_models)
         os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["OLLAMA_NO_CLOUD"] = "1"
-        os.environ["OLLAMA_MAX_LOADED_MODELS"] = "1"
         for name in ("OPENBAGUS_LLM_ENDPOINT", "OPENBAGUS_LLM_MODEL", "OPENBAGUS_LLM_KEY"):
             os.environ.pop(name, None)
+
         print("MODEL_DISCOVERY", flush=True)
-        from openbagus.core.model_resolver import get_model_resolver
+        from openbagus.core.model_resolver import ModelResolver, get_model_resolver
+        ModelResolver._instance = None
         resolver = get_model_resolver()
         resolver.configure_environment_caches()
         report["models"] = str(resolver.models_dir)
-        store = resolver.models_dir / "ollama"
-        for tag in ("2b-q4_K_M", "4b"):
-            manifest = json.loads((store / "manifests/registry.ollama.ai/library/qwen3.5" / tag).read_text())
-            for layer in [manifest["config"], *manifest["layers"]]:
-                if not (store / "blobs" / layer["digest"].replace(":", "-")).is_file():
-                    raise FileNotFoundError(f"Model blob tidak tersedia: {layer['digest']}")
+
+        from openbagus.intelligence.local_language import (
+            _ManagedLlamaServer,
+            get_canonical_model_file,
+            get_llama_server_exe,
+        )
+        llama_exe = get_llama_server_exe()
+        if not llama_exe.is_file():
+            raise FileNotFoundError(f"Runtime llama-server tidak ditemukan: {llama_exe}")
+        model_file = get_canonical_model_file()
+        if not model_file.is_file():
+            raise FileNotFoundError(f"File model GGUF tidak ditemukan: {model_file}")
+
         print("HARDWARE_CHECK", flush=True)
         from openbagus.ai.runtime.hardware import HardwareDetector
         report["hardware"] = HardwareDetector.detect().to_dict()
-        print("PROVIDER_INITIALIZATION | memuat model lokal...", flush=True)
-        executable = resources / "ollama/ollama.exe"
-        if not executable.is_file():
-            executable = Path(shutil.which("ollama") or user_dir.parent / "Programs/Ollama/ollama.exe")
-        if not executable.is_file():
-            raise FileNotFoundError("Runtime Ollama tidak ditemukan dalam paket.")
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        host = f"http://127.0.0.1:{port}"
-        os.environ["OLLAMA_HOST"] = host
-        server_log = (logs / "local_provider.log").open("w", encoding="utf-8")
-        if frozen and os.name == "nt":
-            ctypes.windll.kernel32.SetDllDirectoryW(None)
-        try:
-            server = subprocess.Popen([str(executable), "serve"], env=dict(os.environ),
-                                      stdout=server_log, stderr=server_log,
-                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-        finally:
-            if frozen and os.name == "nt":
-                ctypes.windll.kernel32.SetDllDirectoryW(str(resources))
-        if os.name == "nt":
-            from ctypes import wintypes
-            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel.CreateJobObjectW.restype = wintypes.HANDLE
-            kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-            kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-            job = kernel.CreateJobObjectW(None, None)
-            limits = ctypes.create_string_buffer(144)
-            ctypes.c_uint32.from_buffer(limits, 16).value = 0x2000
-            if not kernel.SetInformationJobObject(job, 9, limits, len(limits)) or not kernel.AssignProcessToJobObject(job, int(server._handle)):
-                raise ctypes.WinError(ctypes.get_last_error())
-        deadline = time.monotonic() + 20
-        while True:
-            if server.poll() is not None:
-                raise RuntimeError("Server lokal berhenti saat startup; periksa local_provider.log.")
-            try:
-                _get_json(host + "/api/tags")
-                break
-            except (OSError, ValueError):
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Server lokal tidak merespons setelah 20 detik.")
-                time.sleep(0.2)
-        from openbagus.ai.providers.manager import ProviderManager
-        from openbagus.ai.providers.ollama import OllamaProvider
+        print("PROVIDER_INITIALIZATION | memuat llama-server lokal...", flush=True)
         from openbagus.ai.providers.base import ChatMessage
-        manager = ProviderManager.get_instance()
+        from openbagus.ai.providers.llama_server import LlamaServerProvider
+        from openbagus.ai.providers.manager import ProviderManager
         from openbagus.voice.preferences import load_voice_preferences
+
+        manager = ProviderManager.get_instance()
+        manager._fast_provider = LlamaServerProvider(server_bin=llama_exe, model_path=model_file, think=False)
+        manager._deep_provider = LlamaServerProvider(server_bin=llama_exe, model_path=model_file, think=True)
         preferred_mode = load_voice_preferences().default_mode
         provider = manager.switch_to_deep() if preferred_mode == "DEEP_REASONING" else manager.switch_to_fast()
         report.update(
             provider=provider.get_provider_name(),
-            model=getattr(provider, "model", "qwen3.5:2b-q4_K_M"),
-            host=host,
+            model=model_file.name,
+            llama_server=str(llama_exe),
         )
 
         def _run_warmup_and_checks() -> dict[str, Any]:
             started = time.monotonic()
-            # Use non-thinking lightweight ping so 4B model loads into VRAM cleanly in ~3s instead of 25s
-            if isinstance(provider, OllamaProvider):
-                probe_provider: Any = OllamaProvider(
-                    base_url=provider.base_url,
-                    model=provider.model,
-                    think=False,
-                    keep_alive=provider.keep_alive,
-                    num_gpu=provider.num_gpu,
-                    context_window=provider.context_window,
-                )
-            else:
-                probe_provider = provider
+            probe_provider: Any = LlamaServerProvider(server_bin=llama_exe, model_path=model_file, think=False)
             probe = probe_provider.generate(
                 [ChatMessage(role="user", content="Jawab 1 kata: siap")],
                 max_tokens=16,
                 timeout=90,
             )
             if not probe.content.strip() or probe.provider_name == "DETERMINISTIC_FALLBACK":
-                raise RuntimeError("Model lokal belum menghasilkan respons inferensi yang valid.")
+                raise RuntimeError("llama-server lokal belum menghasilkan respons inferensi yang valid.")
 
+            host = f"http://127.0.0.1:{_ManagedLlamaServer._port}" if _ManagedLlamaServer._port else None
             from openbagus.data.registry import YahooFinanceEquitiesProvider
             healthy, detail = YahooFinanceEquitiesProvider().health_check()
             from openbagus.voice.audio_devices import AudioDeviceManager
@@ -206,7 +177,7 @@ def main() -> int:
             spk_st = "READY" if AudioDeviceManager.get_default_output_device() else "UNAVAILABLE"
             updates = {
                 "provider": provider.get_provider_name(),
-                "model": probe.model,
+                "model": Path(probe.model or model_file.name).name,
                 "host": host,
                 "load_probe_seconds": round(time.monotonic() - started, 3),
                 "financial_data": "DELAYED" if healthy else "OFFLINE",
@@ -285,18 +256,11 @@ def main() -> int:
                 shell._shutdown_live_services()
             except Exception:
                 pass
-        if server and server.poll() is None:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
-            else:
-                server.terminate()
-            server.wait(timeout=10)
-        if job:
-            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(job))
-        if server_log:
-            server_log.close()
+        try:
+            from openbagus.intelligence.local_language import _ManagedLlamaServer
+            _ManagedLlamaServer.stop()
+        except Exception:
+            pass
         if lock_file:
             lock_file.close()
         if gui_log_stream:

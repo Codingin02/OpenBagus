@@ -57,7 +57,7 @@ def resolve_glb_path(form: str) -> tuple[str, str, str]:
       2. PyInstaller frozen executable directory
       3. openbagus.core.env.get_repo_root()
       4. Repository root relative to this file
-      5. Canonical workspace path: E:/Projects/OpenBagus
+      5. Canonical workspace path: E:/Projects/Tools Windows/OpenBagus
       6. Current working directory
     
     Returns:
@@ -90,7 +90,7 @@ def resolve_glb_path(form: str) -> tuple[str, str, str]:
     candidates.append(str(rel_repo / "assets" / "bagusmax" / "runtime" / filename))
 
     # 5. Canonical project path
-    candidates.append(os.path.abspath(os.path.join("E:/Projects/OpenBagus", "assets", "bagusmax", "runtime", filename)))
+    candidates.append(os.path.abspath(os.path.join("E:/Projects/Tools Windows/OpenBagus", "assets", "bagusmax", "runtime", filename)))
 
     # 6. Current working directory
     candidates.append(os.path.abspath(os.path.join(os.getcwd(), "assets", "bagusmax", "runtime", filename)))

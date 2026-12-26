@@ -24,6 +24,8 @@ def _register_nvidia_dll_paths() -> None:
         if nvidia_base.exists():
             candidates.extend(p for p in nvidia_base.glob("*/bin") if p.is_dir())
         for rel in (
+            meipass / "nvidia" / "cublas" / "bin",
+            meipass / "llama_server",
             meipass / "ollama" / "lib" / "ollama" / "cuda_v12",
             meipass / "ollama" / "lib" / "ollama",
             meipass / "ctranslate2",
@@ -132,7 +134,7 @@ class LocalASREngine:
             if snapshots:
                 return str(snapshots[0])
 
-        return str(Path(os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/OpenBagus/models")) / "asr/faster_whisper")
+        return str(Path(os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/Tools Windows/OpenBagus/models")) / "asr/faster_whisper")
 
     def _init_model(self) -> None:
         if faster_whisper is None:

@@ -10,7 +10,7 @@ AppId={{767743B4-24BC-45ED-A91F-7153DFA52DC4}
 AppName=OpenBagus
 AppVersion=0.6.0
 AppPublisher=OpenBagus
-DefaultDirName=E:\Projects\OpenBagus\_installed\OpenBagus
+DefaultDirName=E:\Projects\Tools Windows\OpenBagus\_installed\OpenBagus
 DefaultGroupName=OpenBagus
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -49,14 +49,12 @@ begin
   Result := True;
   if CurPageID = wpSelectDir then begin
     Target := Lowercase(RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue)));
-    if (Length(Target) < 5) or DirExists(Target + '\.git') or
-       (Target = 'e:\projects') or (Target = 'e:\projects\openbagus') or
-       (Pos('e:\projects\openbagus\models', Target) = 1) or
-       (Pos('e:\projects\openbagus-3d', Target) = 1) or
-       (Pos('e:\projects\openbagus-voice', Target) = 1) or
-       (Pos('e:\projects\openbagus-data', Target) = 1) or
-       (Target = 'e:\projects\openbagus-chattest') then begin
-      MsgBox('Pilih folder aplikasi terpisah, bukan source repository, worktree, atau models.', mbError, MB_OK);
+    if (Length(Target) < 5) or DirExists(Target + '\.git') or FileExists(Target + '\pyproject.toml') or
+       (DirExists(Target + '\asr') and DirExists(Target + '\llm')) or
+       (Pos('e:\projects\tools windows\openbagus\models', Target) = 1) or
+       (Target = 'e:\projects\tools windows\openbagus') or
+       (Target = 'e:\projects') then begin
+      MsgBox('Pilih folder aplikasi terpisah, bukan source repository atau direktori models.', mbError, MB_OK);
       Result := False;
     end;
   end;

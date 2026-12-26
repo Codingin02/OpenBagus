@@ -146,7 +146,7 @@ def render_startup_banner(
     lines.append("")
 
     # Resolve runtime information
-    model_name = "qwen3.5:2b-q4_K_M"
+    model_name = "Qwen3-4B-Q4_K_M.gguf"
     gpu_label = "NVIDIA GPU"
     mode_label = current_mode
 
@@ -3639,25 +3639,18 @@ class OpenBagusShell(cmd.Cmd):
             return
 
         if subcmd in ("list", "ls"):
-            import urllib.request
-            try:
-                req = urllib.request.Request("http://127.0.0.1:11434/api/tags", method="GET")
-                with urllib.request.urlopen(req, timeout=3.0) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    models = data.get("models", [])
-                    print(f"=== Model Terpasang di Ollama ({len(models)} model) ===")
-                    for m in models:
-                        name = m.get("name", "-")
-                        size_gb = m.get("size", 0) / (1024 ** 3)
-                        mod_time = m.get("modified_at", "-")[:10]
-                        print(f"  - {name:<28} : {size_gb:.2f} GB (diperbarui: {mod_time})")
-            except Exception as e:
-                print(f"[Ollama API Offline / Tidak Terjangkau: {e}]")
-                hw = self.provider_mgr.detector.detect()
-                if hw.available_local_models:
-                    print("Model GGUF lokal:")
-                    for m in hw.available_local_models:
-                        print(f"  - {m['name']} ({m['size_mb']} MB)")
+            hw = self.provider_mgr.detector.detect()
+            p = self.agent_harness.provider
+            info = p.get_model_info()
+            print("=== Model LLM Lokal (llama-server) ===")
+            print(f"  Provider aktif : {p.get_provider_name()}")
+            print(f"  Model aktif    : {info.get('model_name', '-')}")
+            if hw.available_local_models:
+                print("\nModel GGUF Lokal Terdeteksi:")
+                for m in hw.available_local_models:
+                    print(f"  - {m['name']} ({m['size_mb']} MB)")
+            else:
+                print("  - Tidak ada file .gguf ditemukan di folder models.")
             print()
             return
 
@@ -3750,9 +3743,8 @@ class OpenBagusShell(cmd.Cmd):
                 print(f"Temperatur    : {temp}°C")
                 print(f"Utilisasi GPU : {util}%")
                 mgr_status = self.provider_mgr.get_status()
-                fast_warm = mgr_status.get("fast_model", {}).get("is_warm")
-                deep_warm = mgr_status.get("deep_model", {}).get("is_warm")
-                warm_name = "FAST (qwen3.5:2b)" if fast_warm else ("DEEP (qwen3.5:4b)" if deep_warm else "None")
+                fast_info = mgr_status.get("fast_model", {})
+                warm_name = fast_info.get("model", "Qwen3-4B-Q4_K_M.gguf") if fast_info.get("is_warm") else "None"
                 print(f"Model di VRAM : {warm_name}")
                 print()
                 return

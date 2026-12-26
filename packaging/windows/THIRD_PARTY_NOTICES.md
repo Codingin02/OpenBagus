@@ -12,7 +12,7 @@ before any redistribution. NVIDIA runtime libraries retain NVIDIA license terms.
 Dependency metadata and upstream Ollama notices are preserved inside _internal.
 
 AI model weights are NOT included in this installer. Existing weights remain at
-E:\Projects\OpenBagus\models with their manifest and individual upstream terms.
+E:\Projects\Tools Windows\OpenBagus\models with their manifest and individual upstream terms.
 The application license is not a license for those models or film characters.
 No film stills, actor recordings, Blender assets, or unfinished companion assets
 are included in this package.

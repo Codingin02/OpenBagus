@@ -116,7 +116,7 @@ class LocalTTSEngine:
             from openbagus.core.model_resolver import get_model_resolver
             self._en_model_path, self._en_config_path = get_model_resolver().get_english_tts_paths()
         except Exception:
-            base_dir = Path(os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/OpenBagus/models")) / "tts" / "english" / "norman-medium"
+            base_dir = Path(os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/Tools Windows/OpenBagus/models")) / "tts" / "english" / "norman-medium"
             self._en_model_path = base_dir / "en_US-norman-medium.onnx"
             self._en_config_path = base_dir / "en_US-norman-medium.onnx.json"
 
@@ -229,7 +229,7 @@ class LocalTTSEngine:
             c = Path(c_path) if c_path else canon_c
             return m, c
         except Exception:
-            base_dir = Path(os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/OpenBagus/models")) / "tts" / "indonesian"
+            base_dir = Path(os.environ.get("OPENBAGUS_MODEL_DIR", "E:/Projects/Tools Windows/OpenBagus/models")) / "tts" / "indonesian"
             m = Path(m_path) if m_path else (base_dir / "id_ID-news_tts-medium.onnx")
             c = Path(c_path) if c_path else (base_dir / "id_ID-news_tts-medium.onnx.json")
             return m, c
