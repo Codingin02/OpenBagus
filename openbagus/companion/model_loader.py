@@ -168,6 +168,7 @@ class PrimitiveData:
     targets_norm: list[np.ndarray] = field(default_factory=list) # list of (N, 3) float32
     is_eyes: np.ndarray | None = None  # (N,) bool
     world_matrix: np.ndarray = field(default_factory=lambda: np.eye(4, dtype=np.float32))
+    rigid_joint_idx: int = 0
 
 
 class BagusmaxModelAsset:
@@ -196,9 +197,13 @@ class BagusmaxModelAsset:
         self.inv_bind_matrices: np.ndarray | None = None
         self.joint_node_indices: list[int] = []
         self.joint_names: list[str] = []
+        self.joint_parent_indices: list[int] = []
+        self.joint_index_by_name: dict[str, int] = {}
+        self.joint_rest_positions: np.ndarray = np.zeros((0, 3), dtype=np.float32)
 
         # Pre-computed cached neutral buffers for 60 FPS zero-latency rendering
         self._neutral_vdata: np.ndarray | None = None
+        self._skinned_vdata: np.ndarray | None = None
         self._neutral_idata: np.ndarray | None = None
         self._eye_vert_mask: np.ndarray | None = None
         self._head_vert_mask: np.ndarray | None = None
@@ -224,22 +229,47 @@ class BagusmaxModelAsset:
             rough = float(pbr.roughnessFactor) if pbr and pbr.roughnessFactor is not None else 0.5
             materials_cache.append((base_col, metal, rough))
 
+        # Build node parent map for skeleton hierarchy & rigid armor parenting
+        node_parent_map: dict[int, int] = {}
+        for idx_n, nd in enumerate(glb.nodes):
+            for ch in (nd.children or []):
+                node_parent_map[ch] = idx_n
+
+        joint_node_to_idx: dict[int, int] = {}
+
         # 2. Decode skins
         if glb.skins:
             skin = glb.skins[0]
             self.joints_count = len(skin.joints)
             self.joint_node_indices = list(skin.joints)
             self.joint_names = [glb.nodes[j].name for j in skin.joints]
+            self.joint_index_by_name = {nm: ji for ji, nm in enumerate(self.joint_names)}
+            joint_node_to_idx = {ni: ji for ji, ni in enumerate(skin.joints)}
+            self.joint_parent_indices = []
+            for ni in skin.joints:
+                p_ni = node_parent_map.get(ni)
+                p_ji = -1
+                while p_ni is not None:
+                    if p_ni in joint_node_to_idx:
+                        p_ji = joint_node_to_idx[p_ni]
+                        break
+                    p_ni = node_parent_map.get(p_ni)
+                self.joint_parent_indices.append(p_ji)
+
             raw_inv = decode_accessor(glb, blob, skin.inverseBindMatrices)
             if raw_inv is not None:
                 self.inv_bind_matrices = np.array([m.T for m in raw_inv], dtype=np.float32)
+                rest_pts = []
+                for m_inv in self.inv_bind_matrices:
+                    try:
+                        rest_pts.append(np.linalg.inv(m_inv)[:3, 3].astype(np.float32))
+                    except Exception:
+                        rest_pts.append(np.zeros(3, dtype=np.float32))
+                self.joint_rest_positions = np.vstack(rest_pts).astype(np.float32)
                 # Compute rest neck pivot if Neck joint exists in skeleton
                 if "Neck" in self.joint_names:
                     neck_idx = self.joint_names.index("Neck")
-                    try:
-                        self._neck_pivot = np.linalg.inv(self.inv_bind_matrices[neck_idx])[:3, 3]
-                    except Exception:
-                        self._neck_pivot = np.array([0.0, 1.37, 0.0], dtype=np.float32)
+                    self._neck_pivot = self.joint_rest_positions[neck_idx].copy()
 
         # Helper to compute local node transform
         def get_node_local_transform(node: pygltflib.Node) -> np.ndarray:
@@ -332,6 +362,16 @@ class BagusmaxModelAsset:
                 )
                 eye_mask = np.full(n_verts, is_eye, dtype=bool)
 
+                # Determine owning ancestor joint for rigid (unskinned) armor nodes
+                rigid_ji = 0
+                if weights is None and joint_node_to_idx:
+                    cur_n: int | None = node_idx
+                    while cur_n is not None:
+                        if cur_n in joint_node_to_idx:
+                            rigid_ji = joint_node_to_idx[cur_n]
+                            break
+                        cur_n = node_parent_map.get(cur_n)
+
                 p_data = PrimitiveData(
                     mesh_name=mesh.name,
                     node_name=node.name,
@@ -346,6 +386,7 @@ class BagusmaxModelAsset:
                     targets_norm=t_norm_list,
                     is_eyes=eye_mask,
                     world_matrix=node_world,
+                    rigid_joint_idx=rigid_ji,
                 )
                 self.primitives.append(p_data)
                 self.total_vertices += n_verts
@@ -364,37 +405,65 @@ class BagusmaxModelAsset:
         self._build_neutral_buffers()
 
     def _build_neutral_buffers(self) -> None:
-        """Construct concatenated neutral vertex and index buffers at rest pose."""
+        """Construct concatenated neutral (11f) and GPU-skinned (21f) buffers at rest pose."""
         all_v = []
+        all_skinned = []
         all_i = []
         all_eyes = []
         all_heads = []
         v_offset = 0
 
         for p in self.primitives:
+            n_verts = len(p.positions)
             # For unskinned/rigid nodes, apply node world transform
             if p.weights is None:
-                pos_h = np.hstack([p.positions, np.ones((len(p.positions), 1), dtype=np.float32)])
+                pos_h = np.hstack([p.positions, np.ones((n_verts, 1), dtype=np.float32)])
                 pos = (pos_h @ p.world_matrix.T)[:, :3]
                 norm = p.normals @ p.world_matrix[:3, :3].T
                 norm_len = np.linalg.norm(norm, axis=1, keepdims=True)
                 norm_len[norm_len == 0] = 1.0
                 norm = norm / norm_len
+                j_arr = np.zeros((n_verts, 4), dtype=np.float32)
+                j_arr[:, 0] = float(p.rigid_joint_idx)
+                w_arr = np.zeros((n_verts, 4), dtype=np.float32)
+                w_arr[:, 0] = 1.0
             else:
                 pos = p.positions.copy()
                 norm = p.normals.copy()
+                if p.joints is not None:
+                    j_arr = p.joints[:, :4].astype(np.float32)
+                    if j_arr.shape[1] < 4:
+                        j_pad = np.zeros((n_verts, 4), dtype=np.float32)
+                        j_pad[:, :j_arr.shape[1]] = j_arr
+                        j_arr = j_pad
+                else:
+                    j_arr = np.zeros((n_verts, 4), dtype=np.float32)
+                w_arr = p.weights[:, :4].astype(np.float32)
+                w_sum = w_arr.sum(axis=1, keepdims=True)
+                w_sum[w_sum == 0] = 1.0
+                w_arr = w_arr / w_sum
 
             v_comb = np.hstack([pos, norm, p.colors, p.materials]).astype(np.float32)
             all_v.append(v_comb)
             all_i.append(p.indices + v_offset)
 
-            # Eye vertices
+            # Eye vertices & side flags for expressive eye geometry shaping
             if p.is_eyes is not None:
-                all_eyes.append(p.is_eyes)
+                eye_bool = p.is_eyes
             else:
-                all_eyes.append(np.zeros(len(pos), dtype=bool))
+                eye_bool = np.zeros(n_verts, dtype=bool)
+            all_eyes.append(eye_bool)
 
-            # Head vertices identification for restrained head attention
+            part_flags = np.zeros((n_verts, 2), dtype=np.float32)
+            if np.any(eye_bool):
+                part_flags[eye_bool, 0] = 1.0
+                part_flags[eye_bool & (pos[:, 0] > 0.015), 1] = -1.0   # Eye_L (+X)
+                part_flags[eye_bool & (pos[:, 0] < -0.015), 1] = 1.0   # Eye_R (-X)
+
+            v_skin = np.hstack([v_comb, j_arr, w_arr, part_flags]).astype(np.float32)
+            all_skinned.append(v_skin)
+
+            # Head vertices identification for restrained CPU head attention fallback
             name_lower = (p.node_name + " " + p.mesh_name).lower()
             if self.form == "white":
                 is_head = p.mesh_name in ("White_Head", "Eye_ContourBridge", "Eye_L", "Eye_R")
@@ -415,12 +484,13 @@ class BagusmaxModelAsset:
                     )
                 ) or (pos[:, 1].min() > 1.35 and p.weights is None and "arm" not in name_lower)
 
-            head_mask = np.full(len(pos), is_head, dtype=bool)
+            head_mask = np.full(n_verts, is_head, dtype=bool)
             all_heads.append(head_mask)
 
-            v_offset += len(pos)
+            v_offset += n_verts
 
         self._neutral_vdata = np.vstack(all_v)
+        self._skinned_vdata = np.ascontiguousarray(np.vstack(all_skinned), dtype=np.float32)
         self._neutral_idata = np.concatenate(all_i)
         self._eye_vert_mask = np.concatenate(all_eyes)
         self._head_vert_mask = np.concatenate(all_heads)
@@ -473,14 +543,156 @@ def _euler_rotation_matrix(rot_x: float, rot_y: float, rot_z: float) -> np.ndarr
     return Ry @ Rx @ Rz
 
 
+def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
+    """Compute 32 forward-kinematics world-pivot skinning matrices (32, 4, 4) float32.
+
+    Uses parent-before-child composition in world rest coordinates:
+        skin[j] = skin[parent] @ T(rest[j]) @ T(delta[j]) @ R(rx, ry, rz) @ T(-rest[j])
+    At rest pose (all params == 0), every matrix is the exact 4x4 identity matrix.
+    """
+    asset = get_model_asset(form)
+    n_joints = max(32, asset.joints_count)
+    mats = np.repeat(np.eye(4, dtype=np.float32)[None, :, :], n_joints, axis=0)
+    if asset.joints_count == 0 or len(asset.joint_rest_positions) == 0:
+        return mats
+
+    # Safety clamp for Armored pauldrons/wings so armor plates stay natural
+    is_armored = (asset.form == "armored")
+    arm_roll_cap = 1.65 if is_armored else 2.25
+    arm_pitch_cap = 1.35 if is_armored else 1.85
+
+    def _clamp(val: float, limit: float) -> float:
+        return max(-limit, min(limit, float(val)))
+
+    # Map animation params -> per-joint Euler rotations (rx, ry, rz) and translation deltas
+    rot_map: dict[str, tuple[float, float, float]] = {}
+    trans_map: dict[str, tuple[float, float, float]] = {}
+
+    hip_x = _clamp(params.get("hip_x", 0.0), 0.14)
+    hip_y = _clamp(params.get("hip_y", 0.0), 0.14)
+    hip_roll = _clamp(params.get("hip_roll", 0.0), 0.25)
+    hip_yaw = _clamp(params.get("hip_yaw", 0.0), 0.45)
+    if abs(hip_x) > 1e-4 or abs(hip_y) > 1e-4:
+        trans_map["Hips"] = (hip_x, hip_y, 0.0)
+    if abs(hip_roll) > 1e-4 or abs(hip_yaw) > 1e-4:
+        rot_map["Hips"] = (0.0, hip_yaw, hip_roll)
+
+    # Split torso bends cleanly between Spine and Chest for organic vinyl/armor curvature
+    t_lean_x = _clamp(params.get("torso_lean_x", 0.0), 0.55)
+    t_lean_z = _clamp(params.get("torso_lean_z", 0.0), 0.35)
+    t_twist_y = _clamp(params.get("torso_twist_y", 0.0), 0.50)
+    if abs(t_lean_x) > 1e-4 or abs(t_lean_z) > 1e-4 or abs(t_twist_y) > 1e-4:
+        rot_map["Spine"] = (t_lean_x * 0.45, t_twist_y * 0.45, t_lean_z * 0.45)
+        rot_map["Chest"] = (t_lean_x * 0.55, t_twist_y * 0.55, t_lean_z * 0.55)
+
+    h_nod = _clamp(params.get("head_nod", 0.0), 0.55)
+    h_turn = _clamp(params.get("head_turn", 0.0), 0.85)
+    h_tilt = _clamp(params.get("head_tilt", 0.0), 0.45)
+    if abs(h_nod) > 1e-4 or abs(h_turn) > 1e-4 or abs(h_tilt) > 1e-4:
+        rot_map["Neck"] = (h_nod * 0.35, h_turn * 0.35, h_tilt * 0.35)
+        rot_map["Head"] = (h_nod * 0.65, h_turn * 0.65, h_tilt * 0.65)
+
+    l_sh = _clamp(params.get("l_shoulder_lift", 0.0), 0.30)
+    r_sh = _clamp(params.get("r_shoulder_lift", 0.0), 0.30)
+    l_ap = _clamp(params.get("l_arm_pitch", 0.0), arm_pitch_cap)
+    l_ay = _clamp(params.get("l_arm_yaw", 0.0), 1.2)
+    l_ar = _clamp(params.get("l_arm_roll", 0.0), arm_roll_cap)
+    r_ap = _clamp(params.get("r_arm_pitch", 0.0), arm_pitch_cap)
+    r_ay = _clamp(params.get("r_arm_yaw", 0.0), 1.2)
+    r_ar = _clamp(params.get("r_arm_roll", 0.0), arm_roll_cap)
+
+    # Distribute arm motion across Shoulder (25%) + Volume (45%) + UpperArm (75%) for smooth vinyl deformation
+    if abs(l_sh) > 1e-4 or abs(l_ar) > 1e-4 or abs(l_ap) > 1e-4:
+        rot_map["Shoulder_L"] = (l_ap * 0.22, l_ay * 0.22, l_sh + l_ar * 0.22)
+        rot_map["ShoulderVolume_L"] = (l_ap * 0.35, l_ay * 0.35, l_ar * 0.35)
+        rot_map["UpperArm_L"] = (l_ap * 0.78, l_ay * 0.78, l_ar * 0.78)
+
+    if abs(r_sh) > 1e-4 or abs(r_ar) > 1e-4 or abs(r_ap) > 1e-4:
+        rot_map["Shoulder_R"] = (r_ap * 0.22, r_ay * 0.22, -r_sh + r_ar * 0.22)
+        rot_map["ShoulderVolume_R"] = (r_ap * 0.35, r_ay * 0.35, r_ar * 0.35)
+        rot_map["UpperArm_R"] = (r_ap * 0.78, r_ay * 0.78, r_ar * 0.78)
+
+    l_fp = _clamp(params.get("l_forearm_pitch", 0.0), 1.55)
+    l_fr = _clamp(params.get("l_forearm_roll", 0.0), 1.20)
+    if abs(l_fp) > 1e-4 or abs(l_fr) > 1e-4:
+        rot_map["ElbowVolume_L"] = (l_fp * 0.45, 0.0, l_fr * 0.45)
+        rot_map["Forearm_L"] = (l_fp, 0.0, l_fr)
+
+    r_fp = _clamp(params.get("r_forearm_pitch", 0.0), 1.55)
+    r_fr = _clamp(params.get("r_forearm_roll", 0.0), 1.20)
+    if abs(r_fp) > 1e-4 or abs(r_fr) > 1e-4:
+        rot_map["ElbowVolume_R"] = (r_fp * 0.45, 0.0, r_fr * 0.45)
+        rot_map["Forearm_R"] = (r_fp, 0.0, r_fr)
+
+    l_hw = _clamp(params.get("l_hand_wave", 0.0), 0.70)
+    r_hw = _clamp(params.get("r_hand_wave", 0.0), 0.70)
+    if abs(l_hw) > 1e-4:
+        rot_map["Hand_L"] = (0.0, 0.0, l_hw)
+    if abs(r_hw) > 1e-4:
+        rot_map["Hand_R"] = (0.0, 0.0, r_hw)
+
+    l_knee = _clamp(params.get("l_knee_bend", 0.0), 0.55)
+    r_knee = _clamp(params.get("r_knee_bend", 0.0), 0.55)
+    if abs(l_knee) > 1e-4:
+        rot_map["Thigh_L"] = (-l_knee * 0.55, 0.0, 0.0)
+        rot_map["Shin_L"] = (l_knee * 0.85, 0.0, 0.0)
+    if abs(r_knee) > 1e-4:
+        rot_map["Thigh_R"] = (-r_knee * 0.55, 0.0, 0.0)
+        rot_map["Shin_R"] = (r_knee * 0.85, 0.0, 0.0)
+
+    # Subtle chest breathing expansion on Chest joint
+    breath_scale = float(params.get("breath_scale", 1.0))
+
+    if not rot_map and not trans_map and abs(breath_scale - 1.0) <= 1e-4:
+        return mats
+
+    # Build skin matrices in topological parent-before-child order
+    computed: dict[int, np.ndarray] = {}
+
+    def _compute_joint(ji: int) -> np.ndarray:
+        if ji in computed:
+            return computed[ji]
+        p_ji = asset.joint_parent_indices[ji] if ji < len(asset.joint_parent_indices) else -1
+        parent_m = _compute_joint(p_ji) if p_ji >= 0 else np.eye(4, dtype=np.float32)
+
+        jname = asset.joint_names[ji]
+        rx, ry, rz = rot_map.get(jname, (0.0, 0.0, 0.0))
+        tx, ty, tz = trans_map.get(jname, (0.0, 0.0, 0.0))
+        sx_sc = breath_scale if jname == "Chest" else 1.0
+
+        if abs(rx) <= 1e-5 and abs(ry) <= 1e-5 and abs(rz) <= 1e-5 and abs(tx) <= 1e-5 and abs(ty) <= 1e-5 and abs(tz) <= 1e-5 and abs(sx_sc - 1.0) <= 1e-5:
+            m = parent_m
+        else:
+            pivot = asset.joint_rest_positions[ji]
+            T_to = np.eye(4, dtype=np.float32)
+            T_to[:3, 3] = pivot + np.array([tx, ty, tz], dtype=np.float32)
+            T_from = np.eye(4, dtype=np.float32)
+            T_from[:3, 3] = -pivot
+            R = np.eye(4, dtype=np.float32)
+            R[:3, :3] = _euler_rotation_matrix(rx, ry, rz)
+            if abs(sx_sc - 1.0) > 1e-5:
+                R[0, 0] *= sx_sc
+                R[2, 2] *= sx_sc
+            local_delta = T_to @ R @ T_from
+            m = parent_m @ local_delta
+
+        computed[ji] = m
+        return m
+
+    for ji in range(asset.joints_count):
+        mats[ji] = _compute_joint(ji)
+
+    return mats
+
+
 def build_articulated_mesh(
     form: str,
     params: dict[str, float],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Generate transformed vertex and index buffers for the active frame.
 
-    Applies restrained, safe gestures (breathing, head attention nod/tilt/turn,
-    and eye blink) using the authentic Codex glTF joint/mesh structure.
+    Supports full 32-joint skeletal skinning (CPU vectorized fallback for tests/exports)
+    and expressive eye shapes, while retaining the zero-copy neutral fast path.
 
     Output vertex layout (11 floats per vertex = 44 bytes):
       [0:3] in_position  (vec3)
@@ -494,31 +706,58 @@ def build_articulated_mesh(
     head_turn = float(params.get("head_turn", 0.0))
     head_tilt = float(params.get("head_tilt", 0.0))
     blink = max(0.0, min(1.0, float(params.get("blink", 0.0))))
-
+    body_keys = (
+        "hip_x", "hip_y", "hip_roll", "hip_yaw",
+        "torso_lean_x", "torso_lean_z", "torso_twist_y",
+        "l_shoulder_lift", "r_shoulder_lift",
+        "l_arm_pitch", "l_arm_yaw", "l_arm_roll",
+        "r_arm_pitch", "r_arm_yaw", "r_arm_roll",
+        "l_forearm_pitch", "l_forearm_roll", "r_forearm_pitch", "r_forearm_roll",
+        "l_hand_wave", "r_hand_wave", "l_knee_bend", "r_knee_bend",
+    )
+    has_body_motion = any(abs(float(params.get(k, 0.0))) > 1e-4 for k in body_keys)
     has_head_rot = abs(head_nod) > 1e-4 or abs(head_turn) > 1e-4 or abs(head_tilt) > 1e-4
     has_blink = blink > 1e-4 and asset._eye_vert_mask is not None and np.any(asset._eye_vert_mask)
 
     # Zero-latency fast path: neutral rest pose (zero copy, returns cached array)
-    if not has_head_rot and not has_blink:
+    if not has_body_motion and not has_head_rot and not has_blink:
         return asset._neutral_vdata, asset._neutral_idata
 
     vdata = asset._neutral_vdata.copy()
 
-    # 1. Restrained Head Attention (nod, turn, tilt pivoting around authentic Neck joint)
-    if has_head_rot and asset._head_vert_mask is not None and np.any(asset._head_vert_mask):
+    # Apply eye blink squash before skinning so eyes stay aligned with head
+    if has_blink:
+        eye_mask = asset._eye_vert_mask
+        squash = 1.0 - (blink * 0.85)
+        eye_center_y = 1.46
+        vdata[eye_mask, 1] = (vdata[eye_mask, 1] - eye_center_y) * squash + eye_center_y
+
+    if has_body_motion and asset._skinned_vdata is not None and asset.joints_count > 0:
+        skin_mats = compute_skin_matrices(form, params)
+        j_idx = asset._skinned_vdata[:, 11:15].astype(np.int32)
+        w_val = asset._skinned_vdata[:, 15:19]
+        pos = vdata[:, 0:3]
+        norm = vdata[:, 3:6]
+        out_pos = np.zeros_like(pos)
+        out_norm = np.zeros_like(norm)
+        for k in range(4):
+            wk = w_val[:, k : k + 1]
+            if not np.any(wk > 1e-6):
+                continue
+            jk = np.clip(j_idx[:, k], 0, len(skin_mats) - 1)
+            mk = skin_mats[jk]
+            out_pos += wk * (np.einsum("nij,nj->ni", mk[:, :3, :3], pos) + mk[:, :3, 3])
+            out_norm += wk * np.einsum("nij,nj->ni", mk[:, :3, :3], norm)
+        n_len = np.linalg.norm(out_norm, axis=1, keepdims=True)
+        n_len[n_len == 0] = 1.0
+        vdata[:, 0:3] = out_pos
+        vdata[:, 3:6] = out_norm / n_len
+    elif has_head_rot and asset._head_vert_mask is not None and np.any(asset._head_vert_mask):
         R_head = _euler_rotation_matrix(head_nod, head_turn, head_tilt)
         mask = asset._head_vert_mask
         p_head = vdata[mask, 0:3]
         vdata[mask, 0:3] = (p_head - asset._neck_pivot) @ R_head.T + asset._neck_pivot
         vdata[mask, 3:6] = vdata[mask, 3:6] @ R_head.T
-
-    # 2. Eye blink squash
-    if has_blink:
-        eye_mask = asset._eye_vert_mask
-        squash = 1.0 - (blink * 0.85)
-        # Eye center Y is ~1.46m
-        eye_center_y = 1.46
-        vdata[eye_mask, 1] = (vdata[eye_mask, 1] - eye_center_y) * squash + eye_center_y
 
     return vdata, asset._neutral_idata
 

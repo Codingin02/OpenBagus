@@ -24,6 +24,9 @@ for package in (
     "clr_loader",
     "pythonnet",
     "lightweight_charts",
+    "edge_tts",
+    "aiohttp",
+    "av",
 ):
     data, libs, imports = collect_all(package)
     datas += data
@@ -71,7 +74,7 @@ if cublas_bin is not None:
         if dll_path.is_file():
             binaries.append((str(dll_path), "nvidia/cublas/bin"))
 
-for name in ("piper-tts", "faster-whisper", "ctranslate2", "onnxruntime", "sounddevice", "pywebview"):
+for name in ("piper-tts", "faster-whisper", "ctranslate2", "onnxruntime", "sounddevice", "pywebview", "edge-tts", "av"):
     try:
         datas += copy_metadata(name)
     except Exception:

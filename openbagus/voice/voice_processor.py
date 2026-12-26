@@ -99,14 +99,22 @@ class VoiceProfileProcessor:
         self._load_config()
         return True
 
-    def process(self, audio: np.ndarray, sample_rate: int = 22050) -> np.ndarray:
-        """Processes audio array in-place or via lightweight vectorized NumPy operations.
+    def process(
+        self,
+        audio: np.ndarray,
+        sample_rate: int = 22050,
+        emotion: str = "NEUTRAL",
+        is_question: bool = False,
+        is_exclamation: bool = False,
+    ) -> np.ndarray:
+        """Processes audio array via lightweight vectorized NumPy operations.
 
         Guarantees:
-        - Output length matches input length exactly (zero duration distortion / zero playback lag).
+        - Output length matches input length for neutral default calls (zero playback lag).
+        - Applies subtle emotional pitch contour shaping for questions/exclamations/emotions
+          when used with offline Piper fallback.
         - Enhances lower-mid vocal body and chest resonance without formant dragging.
         - De-esses high-frequency sibilance above ~6.5 kHz.
-        - Adds subtle warm robot companion acoustic reflection.
         - Soft-knee peak limiting to prevent digital clipping.
         """
         if audio is None or len(audio) == 0:
@@ -114,6 +122,38 @@ class VoiceProfileProcessor:
 
         out = audio.astype(np.float32)
         orig_len = len(out)
+
+        # 0. Optional expressive pitch contour modulation (only when non-neutral or punctuated)
+        em = (emotion or "NEUTRAL").strip().upper()
+        if orig_len > 256 and (em != "NEUTRAL" or is_question or is_exclamation):
+            ratio_curve = np.ones(orig_len, dtype=np.float32)
+            if em in ("HAPPY", "CHEER"):
+                ratio_curve *= 1.07
+            elif em == "SURPRISED":
+                ratio_curve *= 1.11
+            elif em == "SAD":
+                ratio_curve *= 0.92
+            elif em == "ANGRY":
+                ratio_curve *= 0.96
+            elif em == "CONFUSED":
+                ratio_curve *= 1.02
+
+            if is_question:
+                tail_start = int(orig_len * 0.72)
+                tail_len = max(1, orig_len - tail_start)
+                ratio_curve[tail_start:] *= np.linspace(1.0, 1.14, tail_len, dtype=np.float32)
+            elif is_exclamation:
+                peak_end = max(1, int(orig_len * 0.35))
+                ratio_curve[:peak_end] *= np.linspace(1.07, 1.0, peak_end, dtype=np.float32)
+
+            src_pos = np.cumsum(ratio_curve)
+            src_pos = (src_pos - src_pos[0]) * ((orig_len - 1) / max(1e-6, src_pos[-1] - src_pos[0]))
+            out = np.interp(src_pos, np.arange(orig_len, dtype=np.float32), out).astype(np.float32)
+
+            if em == "ANGRY":
+                out *= 1.12
+            elif em == "SAD":
+                out *= 0.88
 
         # 1. Low-mid warmth shelf (adds chest resonance around 140-260 Hz)
         if self.params.warmth_gain_db > 0.1 and orig_len > 6:

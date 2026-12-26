@@ -21,8 +21,8 @@ class ControlBagusmaxTool(BaseFinancialTool):
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["move", "rotate", "scale", "resize", "view", "reset", "interactive", "gesture", "status"],
-                "description": "Aksi yang diinginkan: move, rotate, scale, resize, view, reset, interactive, gesture, status",
+                "enum": ["move", "rotate", "scale", "resize", "view", "reset", "interactive", "gesture", "emotion", "status"],
+                "description": "Aksi yang diinginkan: move, rotate, scale, resize, view, reset, interactive, gesture, emotion, status",
             },
             "position_preset": {
                 "type": "string",
@@ -41,8 +41,13 @@ class ControlBagusmaxTool(BaseFinancialTool):
             },
             "gesture": {
                 "type": "string",
-                "enum": ["wave", "turn", "idle"],
-                "description": "Gestur animasi untuk dimainkan (misal: 'wave')",
+                "enum": ["wave", "dance", "nod", "shake", "bow", "cheer", "happy", "sad", "angry", "surprised", "confused", "shy", "spin", "turn", "idle"],
+                "description": "Gestur atau ekspresi animasi 3D (wave, dance, nod, shake, bow, cheer, happy, sad, angry, surprised, confused, shy, spin)",
+            },
+            "emotion": {
+                "type": "string",
+                "enum": ["neutral", "happy", "sad", "angry", "surprised", "confused", "shy"],
+                "description": "Ekspresi emosi karakter Bagusmax",
             },
             "interactive": {"type": "boolean", "description": "True untuk mode interaktif mouse, False untuk mode click-through"},
         },
@@ -114,6 +119,15 @@ class ControlBagusmaxTool(BaseFinancialTool):
                 "message": f"Bagusmax memainkan gestur '{g}'",
                 "gesture": g,
             }, {"action": "gesture"}
+
+        elif action == "emotion":
+            em = str(kwargs.get("emotion", "happy"))
+            ok = comp.set_emotion(em)
+            return {
+                "status": "success" if ok else "failed",
+                "message": f"Ekspresi emosi Bagusmax diubah ke '{em}'",
+                "emotion": em,
+            }, {"action": "emotion"}
 
         elif action == "interactive":
             inter = bool(kwargs.get("interactive", True))

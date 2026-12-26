@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -240,6 +241,81 @@ class LocalASREngine:
         self._noise_floor_rms = max(0.0001, min(0.05, self._noise_floor_rms))
         return self._noise_floor_rms
 
+    @staticmethod
+    def _trim_silence(audio: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
+        """Trim dead leading/trailing silence using 20ms RMS envelope with 180ms padding."""
+        if len(audio) < sample_rate // 2:
+            return audio
+        win = max(1, int(sample_rate * 0.02))
+        n_frames = len(audio) // win
+        if n_frames <= 4:
+            return audio
+        trimmed = audio[: n_frames * win].reshape(n_frames, win)
+        frame_rms = np.sqrt(np.mean(trimmed ** 2, axis=1))
+        peak_rms = float(np.max(frame_rms))
+        if peak_rms <= 1e-5:
+            return audio
+        thresh = max(0.0025, peak_rms * 0.08)
+        active = np.where(frame_rms >= thresh)[0]
+        if len(active) == 0:
+            return audio
+        pad = int(sample_rate * 0.18)
+        start = max(0, int(active[0] * win) - pad)
+        end = min(len(audio), int((active[-1] + 1) * win) + pad)
+        return audio[start:end]
+
+    @staticmethod
+    def _sanitize_repetition_loops(text: str) -> tuple[str, bool]:
+        """Strip runaway 1-to-4-word consecutive Whisper repetition loops (e.g. 'hai hai hai hai...')."""
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return "", False
+
+        # Collapse repeated n-grams (n=1..4) occurring >= 3 times consecutively
+        changed = False
+        tokens = cleaned.split()
+        out_tokens: list[str] = []
+        i = 0
+        while i < len(tokens):
+            collapsed = False
+            for n in (1, 2, 3, 4):
+                if i + n * 3 <= len(tokens):
+                    pat = [w.lower().strip(".,!?") for w in tokens[i : i + n]]
+                    if not any(pat):
+                        continue
+                    reps = 1
+                    while i + (reps + 1) * n <= len(tokens):
+                        nxt = [w.lower().strip(".,!?") for w in tokens[i + reps * n : i + (reps + 1) * n]]
+                        if nxt == pat:
+                            reps += 1
+                        else:
+                            break
+                    if reps >= 3:
+                        # Tail loop spam -> drop completely if there is already meaningful text before it;
+                        # otherwise keep only one copy or reject if purely a filler loop
+                        if out_tokens and (i + reps * n >= len(tokens) - 1):
+                            changed = True
+                            i += reps * n
+                            collapsed = True
+                            break
+                        out_tokens.extend(tokens[i : i + n])
+                        changed = True
+                        i += reps * n
+                        collapsed = True
+                        break
+            if not collapsed:
+                out_tokens.append(tokens[i])
+                i += 1
+
+        result = re.sub(r"\s+", " ", " ".join(out_tokens)).strip(" ,")
+        if changed:
+            # If the whole utterance reduced to a single filler word loop (e.g. just "hai"), reject it
+            unique_words = {w.lower().strip(".,!?") for w in result.split() if w.strip(".,!?")}
+            fillers = {"hai", "hi", "halo", "ya", "iya", "hmm", "hm", "eh", "oh", "ah", "oke", "ok"}
+            if not unique_words or (len(unique_words) == 1 and unique_words.issubset(fillers)):
+                return "", True
+        return result, changed
+
     def estimate_snr_db(self, audio: np.ndarray) -> float:
         """Estimates Signal-to-Noise Ratio (SNR) in dB relative to current noise floor."""
         if len(audio) == 0:
@@ -356,15 +432,34 @@ class LocalASREngine:
         raw_text = ""
 
         def _run_whisper_once() -> tuple[list[Any], int, str, Any]:
-            segs, det_info = self._model.transcribe(
-                audio,
-                language=language or self.language,
-                initial_prompt=self.initial_prompt or None,
-                beam_size=1,
-                temperature=0.0,
-                vad_filter=False,
-                condition_on_previous_text=False,
-            )
+            clean_audio = self._trim_silence(audio, sample_rate=sample_rate)
+            decode_kwargs: dict[str, Any] = {
+                "language": language or self.language,
+                "initial_prompt": self.initial_prompt or None,
+                "beam_size": 5,
+                "best_of": 5,
+                "temperature": (0.0, 0.2, 0.4),
+                "vad_filter": True,
+                "vad_parameters": {"min_silence_duration_ms": 450, "speech_pad_ms": 200},
+                "repetition_penalty": 1.18,
+                "no_repeat_ngram_size": 3,
+                "compression_ratio_threshold": 2.2,
+                "hallucination_silence_threshold": 0.8,
+                "condition_on_previous_text": False,
+            }
+            try:
+                segs, det_info = self._model.transcribe(clean_audio, **decode_kwargs)
+            except TypeError:
+                # Fallback for simplified mock/older Whisper signatures in tests
+                segs, det_info = self._model.transcribe(
+                    clean_audio,
+                    language=language or self.language,
+                    initial_prompt=self.initial_prompt or None,
+                    beam_size=1,
+                    temperature=0.0,
+                    vad_filter=False,
+                    condition_on_previous_text=False,
+                )
             kept = []
             dropped = 0
             for seg in segs:
@@ -374,6 +469,11 @@ class LocalASREngine:
                     continue
                 if getattr(seg, "avg_logprob", 0.0) < -1.25:
                     logger.debug("Ignoring segment with low avg_logprob: %.3f", seg.avg_logprob)
+                    dropped += 1
+                    continue
+                cr = getattr(seg, "compression_ratio", 0.0)
+                if isinstance(cr, (int, float)) and cr > 2.4:
+                    logger.debug("Ignoring repetitive segment (compression_ratio=%.2f)", cr)
                     dropped += 1
                     continue
                 kept.append(seg)
@@ -398,12 +498,20 @@ class LocalASREngine:
             else:
                 logger.error("Transcription error: %s", e)
 
+        # Repetition loop sanitizer (eliminates "hai hai hai hai..." decoder spirals)
+        loop_trimmed = False
+        if raw_text:
+            sanitized_text, loop_trimmed = self._sanitize_repetition_loops(raw_text)
+            if loop_trimmed:
+                logger.info("Repetition hallucination cleaned: '%s' -> '%s'", raw_text, sanitized_text)
+                raw_text = sanitized_text
+
         # YouTube / Outro phantom hallucination gate with rigorous speech-evidence requirement
         lower_raw = raw_text.lower().strip()
         has_outro_marker = any(marker in lower_raw for marker in self.PHANTOM_OUTRO_MARKERS)
         outro_suppressed = False
         outro_accepted_as_genuine = False
-        rejection_reason = ""
+        rejection_reason = "ASR_REPETITION_HALLUCINATION" if (loop_trimmed and not raw_text) else ""
 
         if has_outro_marker and valid_segments:
             avg_no_speech = float(np.mean([getattr(s, "no_speech_prob", 0.0) for s in valid_segments]))

@@ -159,6 +159,19 @@ class ASRFinancialNormalizer:
 
         norm = text
 
+        # 0a. Wake-word & assistant name phonetic cleanup for Indonesian Whisper mishearings
+        name_fixes = {
+            r"\bob[\s\-]+toba\b": "Bagusmax",
+            r"\bopen[\s\-]+bagus\b": "Bagusmax",
+            r"\bbagus[\s\-]+maks\b": "Bagusmax",
+            r"\bbagus[\s\-]+max\b": "Bagusmax",
+            r"\bbagus[\s\-]+mag\b": "Bagusmax",
+            r"\bbagus[\s\-]+mas\b": "Bagusmax",
+            r"\bbagesmax\b": "Bagusmax",
+        }
+        for pat, repl in name_fixes.items():
+            norm = re.sub(pat, repl, norm, flags=re.IGNORECASE)
+
         # 0. Single letters spaced or hyphenated (e.g. "b b c a", "b-b-r-i", "r s i", "d c f")
         def _repl_4_letters(m: re.Match) -> str:
             w = (m.group(1) + m.group(2) + m.group(3) + m.group(4)).upper()

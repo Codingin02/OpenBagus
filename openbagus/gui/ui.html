@@ -438,10 +438,16 @@
           <button class="btn-sm" onclick="stopSpeaking()">Hentikan Suara</button>
           <button class="btn-sm" onclick="testVoice()">Tes Audio</button>
         </div>
-        <div class="card-title" style="margin-top:4px;"><span>Kontrol 3D Codex</span></div>
+        <div class="card-title" style="margin-top:4px;"><span>Kontrol 3D Bagusmax</span></div>
         <div class="btn-grid">
           <button class="btn-sm" onclick="control3D('view', 'front')">Hadap Depan</button>
-          <button class="btn-sm" onclick="control3D('gesture', 'wave')">Gestur Sapa</button>
+          <button class="btn-sm" onclick="control3D('gesture', 'wave')">Sapa (Hai)</button>
+          <button class="btn-sm" onclick="control3D('gesture', 'dance')">Menari</button>
+          <button class="btn-sm" onclick="control3D('gesture', 'bow')">Hormat</button>
+          <button class="btn-sm" onclick="control3D('emotion', 'happy')">Senang</button>
+          <button class="btn-sm" onclick="control3D('emotion', 'sad')">Sedih</button>
+          <button class="btn-sm" onclick="control3D('emotion', 'angry')">Marah</button>
+          <button class="btn-sm" onclick="control3D('emotion', 'surprised')">Kaget</button>
           <button class="btn-sm" onclick="control3D('rotate', 90)">Putar 90°</button>
           <button class="btn-sm" onclick="control3D('reset', '')">Reset Posisi</button>
         </div>
@@ -466,6 +472,8 @@
     <main class="main">
       <header class="topbar">
         <div class="chips">
+          <button class="chip" onclick="quickAsk('tampilkan grafik BTC')">Grafik BTC</button>
+          <button class="chip" onclick="quickAsk('tampilkan grafik BBCA')">Grafik BBCA</button>
           <button class="chip" onclick="quickAsk('BTC H1 sekarang gimana?')">BTC H1</button>
           <button class="chip" onclick="quickAsk('ETH H1 sekarang gimana?')">ETH H1</button>
           <button class="chip" onclick="quickAsk('/stocks coverage')">Cakupan IDX</button>
@@ -481,11 +489,11 @@
 
       <section class="chat-scroll" id="chat-feed">
         <div class="welcome-banner">
-          <h2>OpenBagus Desktop GUI &amp; Bagusmax 3D Siap Digunakan</h2>
+          <h2>OpenBagus &amp; Bagusmax 3D Siap Digunakan</h2>
           <p>
-            Aset 3D autentik Codex (<b>White Anatomy V4.1</b> untuk mode FAST dan <b>Armored Hero V1.1</b> untuk mode DEEP)
-            serta AI lokal <b>llama-server (Qwen3-4B Q4_K_M)</b> berjalan penuh di perangkat Anda. Klik <b>Mulai Sesi Live (Suara + 3D)</b> untuk berbicara langsung
-            dalam Bahasa Indonesia, atau ketik pertanyaan riset kripto/saham IDX di bawah.
+            Karakter 3D <b>Bagusmax</b> (<b>White</b> untuk mode FAST dan <b>Armored</b> untuk mode DEEP)
+            serta AI lokal <b>Qwen3-4B Q4_K_M</b> berjalan langsung di perangkat Anda. Bicara langsung dalam Bahasa Indonesia
+            atau klik kanan karakter 3D untuk membuka gestur, emosi, grafik, dan jendela percakapan.
           </p>
         </div>
       </section>

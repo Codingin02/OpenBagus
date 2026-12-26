@@ -116,6 +116,7 @@ class VoiceTurnController:
         on_user_transcript: Callable[[str, bool], None] | None = None,
         on_agent_response: Callable[[str, str], None] | None = None,
         on_level_meter: Callable[[float], None] | None = None,
+        on_ui_action: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.agent_harness = agent_harness or AgentHarness()
         self.working_context = working_context or WorkingContext()
@@ -134,6 +135,7 @@ class VoiceTurnController:
         self.on_user_transcript = on_user_transcript
         self.on_agent_response = on_agent_response
         self.on_level_meter = on_level_meter
+        self.on_ui_action = on_ui_action
 
         self.state = VoiceState.IDLE
         self._lock = threading.Lock()
@@ -597,14 +599,32 @@ class VoiceTurnController:
             logger.info("Turn %s cancelled during/after agent run", turn_id)
             return
 
-        # STEP 4: Compose Spoken Speech and Play
+        # STEP 4: Compose Spoken Speech, drive 3D emotion/gesture & UI action, and Play
         written_text = agent_resp.content
         spoken_text = SpeechTextNormalizer.to_spoken_text(written_text)
+        resp_emotion = getattr(agent_resp, "emotion", "NEUTRAL") or "NEUTRAL"
+        resp_gesture = getattr(agent_resp, "gesture", None)
+        resp_ui_action = getattr(agent_resp, "ui_action", None)
+
+        if self._companion is not None:
+            try:
+                if resp_gesture:
+                    self._companion.trigger_gesture(resp_gesture)
+                if resp_emotion and resp_emotion != "NEUTRAL":
+                    self._companion.set_emotion(resp_emotion)
+            except Exception:
+                pass
+
+        if resp_ui_action and self.on_ui_action:
+            try:
+                self.on_ui_action(resp_ui_action)
+            except Exception as exc:
+                logger.warning("on_ui_action error: %s", exc)
 
         if self.on_agent_response:
             self.on_agent_response(written_text, spoken_text)
 
-        self._speak_response(written_text, spoken_text, metrics, turn_id)
+        self._speak_response(written_text, spoken_text, metrics, turn_id, emotion=resp_emotion)
 
     def _speak_response(
         self,
@@ -612,6 +632,7 @@ class VoiceTurnController:
         spoken_text: str,
         metrics: VoiceTurnMetrics | None,
         turn_id: str | None = None,
+        emotion: str = "NEUTRAL",
     ) -> None:
         """Synthesizes and progressively streams spoken audio to playback manager with generation tracking."""
         gen_id = self.playback_manager.new_turn()
@@ -621,7 +642,12 @@ class VoiceTurnController:
         t_tts_start = time.perf_counter()
         first_chunk = True
 
-        for audio_chunk, tele in self.tts_engine.synthesize_stream(spoken_text, stop_event=cancellation):
+        try:
+            stream_iter = self.tts_engine.synthesize_stream(spoken_text, stop_event=cancellation, emotion=emotion)
+        except TypeError:
+            stream_iter = self.tts_engine.synthesize_stream(spoken_text, stop_event=cancellation)
+
+        for audio_chunk, tele in stream_iter:
             if cancellation.is_set() or self.playback_manager.current_generation_id != gen_id:
                 if metrics is not None:
                     metrics.interrupted = True

@@ -6,6 +6,8 @@ and zero-disk memory-only audio synthesis.
 
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
 import os
 import re
@@ -25,6 +27,40 @@ try:
 except ImportError:
     piper = None
     SynthesisConfig = None  # type: ignore
+
+try:
+    import edge_tts
+except ImportError:
+    edge_tts = None
+
+try:
+    import av as _av
+except ImportError:
+    _av = None
+
+# Expressive neural voice prosody presets (rate, pitch, volume) for Edge Neural TTS
+_EDGE_EMOTION_PROSODY: dict[str, tuple[str, str, str]] = {
+    "HAPPY": ("+8%", "+6Hz", "+4%"),
+    "CHEER": ("+10%", "+8Hz", "+6%"),
+    "SAD": ("-12%", "-8Hz", "-10%"),
+    "ANGRY": ("+10%", "-4Hz", "+12%"),
+    "SURPRISED": ("+12%", "+10Hz", "+6%"),
+    "CONFUSED": ("-4%", "+4Hz", "+0%"),
+    "SHY": ("-6%", "+3Hz", "-6%"),
+    "NEUTRAL": ("+0%", "+0Hz", "+0%"),
+    "CALM": ("-4%", "-2Hz", "+0%"),
+}
+
+# Offline Piper prosody deltas per emotion
+_PIPER_EMOTION_DELTAS: dict[str, tuple[float, float, float]] = {
+    "HAPPY": (0.94, 0.72, 0.88),
+    "CHEER": (0.92, 0.74, 0.90),
+    "SAD": (1.18, 0.45, 0.60),
+    "ANGRY": (0.92, 0.78, 0.95),
+    "SURPRISED": (0.90, 0.76, 0.92),
+    "CONFUSED": (1.08, 0.65, 0.85),
+    "SHY": (1.12, 0.50, 0.65),
+}
 
 _SHARED_PIPER_VOICE: Any = None
 _SHARED_PIPER_SAMPLE_RATE: int = 22050
@@ -234,16 +270,88 @@ class LocalTTSEngine:
             c = Path(c_path) if c_path else (base_dir / "id_ID-news_tts-medium.onnx.json")
             return m, c
 
-    def _get_synthesis_config(self) -> Any:
+    def _get_synthesis_config(self, emotion: str = "NEUTRAL", is_question: bool = False, is_exclamation: bool = False) -> Any:
         if SynthesisConfig is not None:
-            eff_length_scale = self.length_scale / max(0.5, self.speed)
+            em = (emotion or "NEUTRAL").strip().upper()
+            ls, ns, nws = self.length_scale, self.noise_scale, self.noise_w_scale
+            if em in _PIPER_EMOTION_DELTAS:
+                d_ls, d_ns, d_nws = _PIPER_EMOTION_DELTAS[em]
+                ls = self.length_scale * (d_ls / 1.0)
+                ns = d_ns
+                nws = d_nws
+            if is_question:
+                ns = min(0.85, ns + 0.06)
+                nws = min(0.95, nws + 0.08)
+            elif is_exclamation:
+                ls = max(0.82, ls * 0.95)
+                ns = min(0.85, ns + 0.05)
+            eff_length_scale = ls / max(0.5, self.speed)
             return SynthesisConfig(
                 length_scale=eff_length_scale,
-                noise_scale=self.noise_scale,
-                noise_w_scale=self.noise_w_scale,
+                noise_scale=ns,
+                noise_w_scale=nws,
                 volume=self.volume,
             )
         return None
+
+    def _synthesize_edge_neural_ram(
+        self,
+        text: str,
+        use_english: bool,
+        emotion: str = "NEUTRAL",
+        is_question: bool = False,
+        is_exclamation: bool = False,
+        timeout_s: float = 2.5,
+    ) -> np.ndarray | None:
+        """Synthesize expressive neural speech entirely in RAM via edge-tts + PyAV (zero disk files)."""
+        if edge_tts is None or _av is None:
+            return None
+        if os.environ.get("OPENBAGUS_TTS_OFFLINE", "").strip() in ("1", "true", "yes"):
+            return None
+        import sys
+        if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UNITTEST_RUNNING") or "unittest" in sys.modules) and os.environ.get("OPENBAGUS_TTS_ONLINE_IN_TESTS") != "1":
+            return None
+
+        voice_name = "en-US-AndrewNeural" if use_english else "id-ID-ArdiNeural"
+        em = (emotion or "NEUTRAL").strip().upper()
+        rate, pitch, vol = _EDGE_EMOTION_PROSODY.get(em, ("+0%", "+0Hz", "+0%"))
+        if is_question and em in ("NEUTRAL", "CALM"):
+            pitch = "+4Hz"
+        elif is_exclamation and em in ("NEUTRAL", "CALM"):
+            rate = "+5%"
+            pitch = "+3Hz"
+
+        async def _collect_mp3() -> bytes:
+            buf = bytearray()
+            comm = edge_tts.Communicate(text, voice=voice_name, rate=rate, pitch=pitch, volume=vol)
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+
+        try:
+            mp3_bytes = asyncio.run(asyncio.wait_for(_collect_mp3(), timeout=timeout_s))
+            if not mp3_bytes:
+                return None
+            # Decode MP3 in-memory via PyAV straight to mono float32 at self._sample_rate
+            pcm_parts: list[np.ndarray] = []
+            with _av.open(io.BytesIO(mp3_bytes), format="mp3") as container:
+                resampler = _av.audio.resampler.AudioResampler(format="flt", layout="mono", rate=self._sample_rate)
+                for frame in container.decode(audio=0):
+                    for rf in resampler.resample(frame):
+                        arr = rf.to_ndarray().reshape(-1).astype(np.float32)
+                        pcm_parts.append(arr)
+                for rf in resampler.resample(None):
+                    pcm_parts.append(rf.to_ndarray().reshape(-1).astype(np.float32))
+            if not pcm_parts:
+                return None
+            audio = np.concatenate(pcm_parts).astype(np.float32)
+            if self.volume != 1.0:
+                audio *= self.volume
+            return audio
+        except Exception as exc:
+            logger.debug("Expressive neural TTS unavailable (%s); using offline Piper fallback", exc)
+            return None
 
     def _init_voice(self) -> None:
         if piper is None:
@@ -296,32 +404,53 @@ class LocalTTSEngine:
     def sample_rate(self) -> int:
         return self._sample_rate
 
-    def synthesize_sentence(self, sentence: str, lang: str | None = None) -> np.ndarray | None:
+    def synthesize_sentence(
+        self,
+        sentence: str,
+        lang: str | None = None,
+        emotion: str = "NEUTRAL",
+    ) -> np.ndarray | None:
         """Synthesizes a single sentence to a float32 audio array in memory with zero disk writes.
 
-        Supports bilingual switching:
-        - If target language is English ('en-US') and English model is available, routes to Piper Norman.
-        - Otherwise, routes to Indonesian Bagusmax with length-preserving DSP.
+        Uses expressive neural voice (id-ID-ArdiNeural / en-US-AndrewNeural) in RAM when online,
+        with instant automatic fallback to offline expressive Piper prosody.
         """
-        if not self.is_available() and not self.is_english_available():
-            return None
         if not sentence.strip():
             return None
+
+        raw_stripped = sentence.strip()
+        is_question = raw_stripped.endswith("?")
+        is_exclamation = raw_stripped.endswith("!")
 
         clean = SpeechTextNormalizer.to_spoken_text(sentence)
         if not clean:
             return None
 
         target_lang = lang or self.detect_sentence_language(clean)
-        use_english = (target_lang == "en-US" or "en" in target_lang) and self._en_voice is not None
+        use_english = (target_lang == "en-US" or "en" in target_lang)
 
+        # Primary: Expressive online neural voice decoded in RAM (zero disk files!)
+        neural_audio = self._synthesize_edge_neural_ram(
+            raw_stripped,
+            use_english=use_english,
+            emotion=emotion,
+            is_question=is_question,
+            is_exclamation=is_exclamation,
+        )
+        if neural_audio is not None and len(neural_audio) > 0:
+            return neural_audio
+
+        if not self.is_available() and not self.is_english_available():
+            return None
+
+        use_piper_en = use_english and self._en_voice is not None
         with self._lock:
             try:
-                voice_obj = self._en_voice if use_english else self._voice
+                voice_obj = self._en_voice if use_piper_en else self._voice
                 if voice_obj is None:
                     return None
 
-                syn_cfg = self._get_synthesis_config()
+                syn_cfg = self._get_synthesis_config(emotion=emotion, is_question=is_question, is_exclamation=is_exclamation)
                 if syn_cfg is not None:
                     chunks = list(voice_obj.synthesize(clean, syn_config=syn_cfg))
                 else:
@@ -333,9 +462,14 @@ class LocalTTSEngine:
                 if syn_cfg is None and self.volume != 1.0:
                     audio = audio * self.volume
 
-                # Only apply Indonesian chest warmth/de-essing DSP to the Indonesian newsreader model
-                if not use_english and hasattr(self, "processor") and self.processor is not None:
-                    audio = self.processor.process(audio, sample_rate=self._sample_rate)
+                if not use_piper_en and hasattr(self, "processor") and self.processor is not None:
+                    audio = self.processor.process(
+                        audio,
+                        sample_rate=self._sample_rate,
+                        emotion=emotion,
+                        is_question=is_question,
+                        is_exclamation=is_exclamation,
+                    )
                 return audio
             except Exception as e:
                 logger.error("Sentence synthesis error for '%s' (lang=%s): %s", sentence[:30], target_lang, e)
@@ -345,9 +479,12 @@ class LocalTTSEngine:
         self,
         text: str,
         stop_event: threading.Event | None = None,
+        emotion: str = "NEUTRAL",
     ) -> Iterator[tuple[np.ndarray, dict[str, Any]]]:
         """Progressively synthesizes sentences yielding audio chunks as soon as ready."""
-        if not self.is_available() or not text.strip():
+        if not text.strip():
+            return
+        if not self.is_available() and (edge_tts is None or _av is None):
             return
 
         spoken_text = SpeechTextNormalizer.to_spoken_text(text)
@@ -364,7 +501,7 @@ class LocalTTSEngine:
                 break
 
             t_s = time.perf_counter()
-            audio = self.synthesize_sentence(sent)
+            audio = self.synthesize_sentence(sent, emotion=emotion)
             if audio is None or len(audio) == 0:
                 continue
 
@@ -381,6 +518,7 @@ class LocalTTSEngine:
                 "audio_duration_s": round(len(audio) / self._sample_rate, 2),
                 "sample_rate": self._sample_rate,
                 "preset": self.preset,
+                "emotion": emotion,
             }
 
             yield audio, telemetry

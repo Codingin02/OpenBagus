@@ -303,9 +303,46 @@ class CompanionController:
         """Enable or disable ambient idle animations."""
         return self._send_event("companion.set_animation_enabled", {"enabled": bool(enabled)})
 
-    def trigger_gesture(self, gesture: str) -> bool:
-        """Trigger a temporary gesture animation (e.g. 'wave', 'turn', 'nod')."""
-        return self._send_event("companion.trigger_gesture", {"gesture": str(gesture)})
+    def trigger_gesture(self, gesture: str, duration: float = 0.0) -> bool:
+        """Trigger a temporary gesture animation (e.g. 'wave', 'dance', 'nod', 'bow', 'cheer')."""
+        payload: dict[str, Any] = {"gesture": str(gesture)}
+        if duration > 0.0:
+            payload["duration"] = float(duration)
+        return self._send_event("companion.trigger_gesture", payload)
+
+    def set_emotion(self, emotion: str, duration: float = 4.5) -> bool:
+        """Trigger an expressive emotion overlay (happy, sad, angry, surprised, confused, shy, neutral)."""
+        return self._send_event("companion.set_emotion", {"emotion": str(emotion), "duration": float(duration)})
+
+    def poll_ui_actions(self) -> list[str]:
+        """Poll host UI actions clicked from the 3D companion right-click menu."""
+        with self._lock:
+            if not self._is_connected() or self._sock is None:
+                return []
+            try:
+                req = json.dumps({"version": IPC_VERSION, "type": "companion.poll_actions", "payload": {}, "ts": time.time()}) + "\n"
+                self._sock.sendall(req.encode("utf-8"))
+                self._sock.settimeout(0.4)
+                data = b""
+                while b"\n" not in data:
+                    chunk = self._sock.recv(2048)
+                    if not chunk:
+                        break
+                    data += chunk
+                self._sock.settimeout(None)
+                if data:
+                    line = data.split(b"\n")[0].decode("utf-8", errors="replace")
+                    resp = json.loads(line)
+                    actions = resp.get("actions")
+                    if isinstance(actions, list):
+                        return [str(a) for a in actions]
+            except Exception:
+                try:
+                    if self._sock is not None:
+                        self._sock.settimeout(None)
+                except Exception:
+                    pass
+            return []
 
     def reset_transform(self) -> bool:
         """Reset popup position, dimensions, scale, yaw, and pitch to defaults."""

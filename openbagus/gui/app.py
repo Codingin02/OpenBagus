@@ -31,6 +31,7 @@ class OpenBagusDesktopAPI:
         startup_report: dict[str, Any] | None = None,
         warmup_callback: Callable[[Callable[[dict[str, Any]], None]], None] | None = None,
         auto_launch_companion: bool = True,
+        auto_start_live: bool = False,
     ) -> None:
         self.shell = shell
         self._lock = threading.RLock()
@@ -50,16 +51,104 @@ class OpenBagusDesktopAPI:
         }
         self._window: Any = None
         self._closing: bool = False
+        self._force_quit: bool = False
+        self._chat_visible: bool = False
         self._warmup_callback = warmup_callback
         self._auto_launch_companion = auto_launch_companion
+        self._auto_start_live = auto_start_live
         self._companion_requested_close = False
+        self._on_quit_callback: Callable[[], None] | None = None
+        self._on_open_chart_callback: Callable[[dict[str, Any]], None] | None = None
+        self._poller_stop = threading.Event()
 
     def attach_window(self, window: Any) -> None:
         self._window = window
 
     def mark_closing(self) -> None:
         self._closing = True
+        self._poller_stop.set()
         self._window = None
+
+    def show_chat_window(self) -> dict[str, Any]:
+        win = self._window
+        if win is not None:
+            try:
+                win.show()
+                win.restore()
+                self._chat_visible = True
+            except Exception:
+                pass
+        return {"ok": True, "visible": self._chat_visible}
+
+    def hide_chat_window(self) -> dict[str, Any]:
+        win = self._window
+        if win is not None:
+            try:
+                win.hide()
+                self._chat_visible = False
+            except Exception:
+                pass
+        return {"ok": True, "visible": self._chat_visible}
+
+    def toggle_chat_window(self) -> dict[str, Any]:
+        return self.hide_chat_window() if self._chat_visible else self.show_chat_window()
+
+    def quit_application(self) -> dict[str, Any]:
+        self._force_quit = True
+        self._poller_stop.set()
+        cb = self._on_quit_callback
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
+        return {"ok": True}
+
+    def handle_ui_action(self, action: dict[str, Any]) -> None:
+        if not isinstance(action, dict):
+            return
+        atype = str(action.get("type", "")).lower()
+        if atype == "open_chat":
+            self.show_chat_window()
+        elif atype == "hide_chat":
+            self.hide_chat_window()
+        elif atype == "toggle_chat":
+            self.toggle_chat_window()
+        elif atype == "open_chart":
+            cb = self._on_open_chart_callback
+            if cb is not None:
+                try:
+                    cb(action)
+                except Exception as exc:
+                    logger.warning("open_chart callback error: %s", exc)
+        elif atype == "quit_app":
+            self.quit_application()
+
+    def _start_companion_action_poller(self) -> None:
+        def _poll() -> None:
+            while not self._poller_stop.is_set() and not self._closing:
+                comp = getattr(self.shell, "_companion", None)
+                if comp is not None and comp._is_connected():
+                    try:
+                        actions = comp.poll_ui_actions()
+                        for act in actions:
+                            if act == "toggle_chat":
+                                self.toggle_chat_window()
+                            elif act == "mode_fast":
+                                self.set_mode("FAST")
+                            elif act == "mode_deep":
+                                self.set_mode("DEEP_REASONING")
+                            elif act == "toggle_mute":
+                                self.toggle_mute()
+                            elif act == "stop_speaking":
+                                self.stop_speaking()
+                            elif act == "quit_app":
+                                self.quit_application()
+                    except Exception:
+                        pass
+                self._poller_stop.wait(0.30)
+
+        threading.Thread(target=_poll, daemon=True, name="OpenBagusCompanionActionPoller").start()
 
     def _append_message(
         self,
@@ -103,7 +192,7 @@ class OpenBagusDesktopAPI:
         self._notify_ui()
 
     def start_background_initialization(self) -> None:
-        """Warm up local LLM, check data provider health, and open Codex 3D Bagusmax without blocking UI."""
+        """Warm up local LLM, check data provider health, and open Bagusmax 3D (+ live voice in voice-first mode)."""
 
         def _init_worker() -> None:
             if self._warmup_callback is not None:
@@ -115,8 +204,22 @@ class OpenBagusDesktopAPI:
             else:
                 self.update_startup_report({"state": "READY", "warmup_done": True})
 
-            if self._auto_launch_companion and not self._companion_requested_close:
+            if self._auto_start_live and not self._companion_requested_close:
+                try:
+                    res = self.shell.bagusmax_coordinator.start()
+                    self._attach_voice_gui_callbacks()
+                    self._start_companion_action_poller()
+                    comp = getattr(self.shell, "_companion", None)
+                    if comp is not None and comp._is_connected():
+                        comp.trigger_gesture("wave")
+                        comp.set_emotion("HAPPY", 3.5)
+                    self._append_message("system", res.message.strip(), label="Bagusmax Live")
+                except Exception as exc:
+                    logger.warning("Auto-starting voice-first live session failed: %s", exc)
+                    self._ensure_companion_open_only()
+            elif self._auto_launch_companion and not self._companion_requested_close:
                 self._ensure_companion_open_only()
+                self._start_companion_action_poller()
 
         threading.Thread(target=_init_worker, daemon=True, name="OpenBagusGUIInit").start()
 
@@ -133,7 +236,7 @@ class OpenBagusDesktopAPI:
             if ok:
                 self._append_message(
                     "system",
-                    f"Bagusmax 3D Codex aktif ({self.shell._companion.get_form()} — mode {cur_mode}). Klik 'Mulai Sesi Live' jika ingin mengaktifkan mikrofon suara.",
+                    f"Bagusmax 3D aktif ({self.shell._companion.get_form()} — mode {cur_mode}). Klik 'Mulai Sesi Live' jika ingin mengaktifkan mikrofon suara.",
                     label="Bagusmax 3D",
                 )
             return ok
@@ -223,6 +326,8 @@ class OpenBagusDesktopAPI:
                         SessionStore().save(self.shell.working_context)
                     meta = f"{resp.provider_name} • {resp.latency_ms:.0f} ms"
                     self._append_message("assistant", resp.content, label="Bagusmax", meta=meta)
+                    if getattr(resp, "ui_action", None):
+                        self.handle_ui_action(resp.ui_action)
             except Exception as exc:
                 self._append_message("system", f"Gagal memproses permintaan: {exc}", label="Error")
             finally:
@@ -270,6 +375,7 @@ class OpenBagusDesktopAPI:
 
         vs.controller.on_user_transcript = _on_user
         vs.controller.on_agent_response = _on_agent
+        vs.controller.on_ui_action = self.handle_ui_action
         vs._gui_hooked = True
 
     def start_live_session(self) -> dict[str, Any]:
@@ -372,6 +478,8 @@ class OpenBagusDesktopAPI:
             comp.set_view(str(val or "front"))
         elif action == "gesture":
             comp.trigger_gesture(str(val or "wave"))
+        elif action == "emotion":
+            comp.set_emotion(str(val or "happy"))
         elif action == "rotate":
             cur = float(comp.get_transform_state().get("yaw_degrees", 0.0))
             comp.set_rotation(yaw=(cur + float(val or 90)) % 360.0)
@@ -489,15 +597,19 @@ def launch_desktop_gui(
     warmup_callback: Callable[[Callable[[dict[str, Any]], None]], None] | None = None,
     user_dir: Path | None = None,
     auto_launch_companion: bool = True,
+    start_hidden: bool = True,
+    auto_start_live: bool = True,
 ) -> int:
-    """Launch the native Windows WebView2 Desktop GUI for OpenBagus."""
+    """Launch OpenBagus voice-first 3D Companion with on-demand hidden WebView2 chat & chart windows."""
     target_user_dir = user_dir or (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenBagus")
     api = OpenBagusDesktopAPI(
         shell=shell,
         startup_report=startup_report,
         warmup_callback=warmup_callback,
         auto_launch_companion=auto_launch_companion,
+        auto_start_live=auto_start_live,
     )
+    api._chat_visible = not start_hidden
 
     ui_html = Path(__file__).resolve().with_name("ui.html")
     if not ui_html.is_file():
@@ -506,7 +618,7 @@ def launch_desktop_gui(
     import webview
 
     window = webview.create_window(
-        "OpenBagus — Bagusmax AI Workstation",
+        "OpenBagus — Bagusmax",
         url=ui_html.as_uri(),
         js_api=api,
         width=1160,
@@ -514,32 +626,58 @@ def launch_desktop_gui(
         min_size=(880, 600),
         background_color="#070b14",
         text_select=True,
+        hidden=start_hidden,
     )
     api.attach_window(window)
 
+    chart_windows: list[Any] = []
+
+    def _open_chart_window(action: dict[str, Any]) -> None:
+        html_path = action.get("html_path")
+        if not html_path or not Path(html_path).is_file():
+            return
+        title = str(action.get("title") or "Grafik — OpenBagus")
+        cw = webview.create_window(
+            title,
+            url=Path(html_path).as_uri(),
+            width=1060,
+            height=680,
+            min_size=(640, 420),
+            background_color="#070b14",
+        )
+        chart_windows.append(cw)
+
+    api._on_open_chart_callback = _open_chart_window
+
     def _focus_window() -> None:
         try:
-            window.restore()
-        except Exception:
-            pass
-        try:
-            if shell._companion is not None and shell._companion._is_running():
-                shell._companion.show()
+            comp = getattr(shell, "_companion", None)
+            if comp is not None and comp._is_running():
+                comp.show()
+                comp.trigger_gesture("wave")
+            elif api._chat_visible:
+                window.show()
+                window.restore()
+            else:
+                api.show_chat_window()
         except Exception:
             pass
 
     focus_handle = _start_focus_listener(target_user_dir, _focus_window)
 
     _closing_done = [False]
+    _init_started = [False]
 
-    def _on_loaded() -> None:
-        api.start_background_initialization()
-
-    def _on_closing() -> None:
+    def _cleanup_all() -> None:
         if _closing_done[0]:
             return
         _closing_done[0] = True
         api.mark_closing()
+        try:
+            if tray is not None:
+                tray.stop()
+        except Exception:
+            pass
         try:
             shell._shutdown_live_services()
         except Exception:
@@ -555,25 +693,78 @@ def launch_desktop_gui(
         except Exception:
             pass
 
+    def _quit_app() -> None:
+        _cleanup_all()
+        for cw in list(chart_windows):
+            try:
+                cw.destroy()
+            except Exception:
+                pass
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+    api._on_quit_callback = _quit_app
+
+    def _on_loaded() -> None:
+        if _init_started[0]:
+            return
+        _init_started[0] = True
+        api.start_background_initialization()
+
+    def _on_closing():
+        # In voice-first mode, clicking [X] on the Chat window hides it instead of killing Bagusmax 3D!
+        if start_hidden and not api._force_quit:
+            try:
+                window.hide()
+                api._chat_visible = False
+            except Exception:
+                pass
+            return False
+        _cleanup_all()
+        return True
+
     window.events.loaded += _on_loaded
     window.events.closing += _on_closing
 
     ico_candidate = Path(__file__).resolve().parents[2] / "assets" / "openbagus.ico"
     icon_arg = str(ico_candidate) if ico_candidate.is_file() else None
 
+    tray = None
+    try:
+        from openbagus.gui.tray import OpenBagusTrayIcon
+
+        def _on_tray_action(act: str) -> None:
+            if act == "toggle_chat":
+                api.toggle_chat_window()
+            elif act == "mode_fast":
+                api.set_mode("FAST")
+            elif act == "mode_deep":
+                api.set_mode("DEEP_REASONING")
+            elif act == "toggle_mute":
+                api.toggle_mute()
+            elif act == "quit_app":
+                api.quit_application()
+
+        tray = OpenBagusTrayIcon(icon_path=ico_candidate if ico_candidate.is_file() else None, on_action=_on_tray_action)
+        tray.start()
+    except Exception:
+        tray = None
+
     try:
         try:
-            webview.start(icon=icon_arg)
+            webview.start(_on_loaded, icon=icon_arg)
         except TypeError:
-            webview.start()
+            webview.start(_on_loaded)
         return 0
     except Exception as exc:
         logger.warning("pywebview unavailable (%s); falling back to local Edge/browser app mode", exc)
-        return _launch_local_browser_fallback(api, ui_html, focus_handle, _on_closing)
+        return _launch_local_browser_fallback(api, ui_html, focus_handle, _cleanup_all)
     finally:
         if focus_handle is not None:
             focus_handle.close()
-        _on_closing()
+        _cleanup_all()
 
 
 def _launch_local_browser_fallback(

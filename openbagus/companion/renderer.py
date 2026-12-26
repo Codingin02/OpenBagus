@@ -76,10 +76,16 @@ in vec3 in_position;
 in vec3 in_normal;
 in vec3 in_color;
 in vec2 in_material;
+in vec4 in_joints;
+in vec4 in_weights;
+in vec2 in_part_flags;
 
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 proj;
+uniform mat4 joint_matrices[32];
+uniform vec4 eye_expr;       // (blink, happy, angry, sad)
+uniform float eye_surprise;
 
 out vec3 v_world_pos;
 out vec3 v_normal;
@@ -87,10 +93,51 @@ out vec3 v_color;
 out vec2 v_material;
 
 void main() {
-    vec4 world_pos = model * vec4(in_position, 1.0);
+    vec3 pos = in_position;
+    vec3 nrm = in_normal;
+
+    // Expressive Baymax eye shaping in rest head space before skeletal skinning
+    if (in_part_flags.x > 0.5) {
+        float eye_cy = 1.46;
+        float blink = clamp(eye_expr.x, 0.0, 1.0);
+        float happy = clamp(eye_expr.y, 0.0, 1.0);
+        float angry = clamp(eye_expr.z, 0.0, 1.0);
+        float sad = clamp(eye_expr.w, 0.0, 1.0);
+        float surp = clamp(eye_surprise, 0.0, 1.0);
+
+        float dy = pos.y - eye_cy;
+        // Blink squash & surprise widen
+        dy *= (1.0 - blink * 0.86) * (1.0 + surp * 0.55);
+        // Happy upward crescent (^ ^) centered inside both White & Armored visors
+        float dist_eye_mid = abs(abs(pos.x) - 0.068);
+        dy *= (1.0 - happy * 0.36);
+        dy += happy * (0.0 - dist_eye_mid * 0.16);
+        // Angry fierce V-brow tilt (inner down, outer up)
+        float slant_x = abs(pos.x) - 0.065;
+        if (abs(in_part_flags.y) > 0.5) {
+            dy += angry * slant_x * 0.34;
+            // Sad drooped brow tilt (inner up, outer down)
+            dy -= sad * slant_x * 0.32;
+        }
+        pos.y = eye_cy + dy;
+    }
+
+    int j0 = int(clamp(in_joints.x, 0.0, 31.0));
+    int j1 = int(clamp(in_joints.y, 0.0, 31.0));
+    int j2 = int(clamp(in_joints.z, 0.0, 31.0));
+    int j3 = int(clamp(in_joints.w, 0.0, 31.0));
+    vec4 w = in_weights;
+    float wsum = w.x + w.y + w.z + w.w;
+    mat4 skin = (wsum > 0.0001)
+        ? ((joint_matrices[j0] * w.x + joint_matrices[j1] * w.y + joint_matrices[j2] * w.z + joint_matrices[j3] * w.w) / wsum)
+        : mat4(1.0);
+
+    vec4 skinned_pos = skin * vec4(pos, 1.0);
+    vec4 world_pos = model * skinned_pos;
     gl_Position = proj * view * world_pos;
     v_world_pos = vec3(world_pos);
-    v_normal = normalize(mat3(transpose(inverse(model))) * in_normal);
+    mat3 normal_mat = mat3(transpose(inverse(model * skin)));
+    v_normal = normalize(normal_mat * nrm);
     v_color = in_color;
     v_material = in_material;
 }
@@ -117,6 +164,10 @@ uniform vec3 light_col_rim;
 // Environment studio colors
 uniform vec3 env_sky_color;
 uniform vec3 env_ground_color;
+
+// Subtle expressive emotion Fresnel rim light
+uniform vec3 emotion_rim_color;
+uniform float emotion_rim_strength;
 
 out vec4 out_color;
 
@@ -232,7 +283,10 @@ void main() {
 
     vec3 ambient = (kD_env * ambient_diffuse + ambient_specular) * 0.85;
 
-    vec3 color = (ambient + Lo) * exposure;
+    float rim_factor = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    vec3 emo_rim = emotion_rim_color * (rim_factor * clamp(emotion_rim_strength, 0.0, 2.0));
+
+    vec3 color = (ambient + Lo + emo_rim) * exposure;
     color = tone_map_aces(color);
     color = pow(color, vec3(1.0 / 2.2));
 
@@ -888,31 +942,108 @@ class CharacterAnimator:
         self.animation_enabled: bool = True
         self.gesture: str = "none"
         self.gesture_timer: float = 0.0
+        self.emotion: str = "NEUTRAL"
+        self.emotion_timer: float = 0.0
 
         # Conversation bridge for state & priority management
         self.bridge: ConversationAnimationBridge = ConversationAnimationBridge()
 
-        # Articulated joint states (current interpolated values)
+        # Articulated 32-joint skeletal states (current interpolated values)
         self.head_tilt: float = 0.0
         self.head_nod: float = 0.0
         self.head_turn: float = 0.0
+        self.l_shoulder_lift: float = 0.0
+        self.r_shoulder_lift: float = 0.0
         self.l_arm_pitch: float = 0.0
         self.l_arm_roll: float = 0.0
         self.l_arm_yaw: float = 0.0
         self.r_arm_pitch: float = 0.0
         self.r_arm_roll: float = 0.0
         self.r_arm_yaw: float = 0.0
+        self.l_forearm_pitch: float = 0.0
+        self.l_forearm_roll: float = 0.0
+        self.r_forearm_pitch: float = 0.0
+        self.r_forearm_roll: float = 0.0
+        self.l_hand_wave: float = 0.0
+        self.r_hand_wave: float = 0.0
+        self.hip_x: float = 0.0
+        self.hip_y: float = 0.0
+        self.hip_roll: float = 0.0
+        self.hip_yaw: float = 0.0
+        self.torso_lean_x: float = 0.0
         self.torso_lean_z: float = 0.0
         self.torso_twist_y: float = 0.0
+        self.l_knee_bend: float = 0.0
+        self.r_knee_bend: float = 0.0
         self.breath_scale: float = 1.0
         self.breath_y: float = 0.0
         self.bob_y: float = 0.0
         self.lean_x: float = 0.0
         self.wave_bob: float = 0.0
+        self.rot_y_extra: float = 0.0
+
+        # Expressive eyes & rim glow
+        self.eye_happy: float = 0.0
+        self.eye_angry: float = 0.0
+        self.eye_sad: float = 0.0
+        self.eye_surprise: float = 0.0
+        self.rim_color: tuple[float, float, float] = (0.4, 0.75, 1.0)
+        self.rim_strength: float = 0.0
 
         # Random idle gesture timer
         self._next_idle_gesture: float = 4.0
         self._idle_gesture: str = "none"
+
+    def set_emotion(self, emotion: str, duration: float = 4.5) -> None:
+        clean = (emotion or "NEUTRAL").strip().upper()
+        alias = {
+            "SENANG": "HAPPY", "GEMBIRA": "HAPPY", "CHEER": "HAPPY", "JOY": "HAPPY",
+            "SEDIH": "SAD", "CRY": "SAD",
+            "MARAH": "ANGRY", "KESAL": "ANGRY", "MAD": "ANGRY",
+            "KAGET": "SURPRISED", "TERKEJUT": "SURPRISED",
+            "BINGUNG": "CONFUSED",
+            "MALU": "SHY",
+            "CALM": "NEUTRAL", "NORMAL": "NEUTRAL", "NONE": "NEUTRAL",
+        }
+        clean = alias.get(clean, clean)
+        if clean not in ("NEUTRAL", "HAPPY", "SAD", "ANGRY", "SURPRISED", "CONFUSED", "SHY"):
+            clean = "NEUTRAL"
+        self.emotion = clean
+        self.emotion_timer = 0.0 if clean == "NEUTRAL" else max(1.0, float(duration))
+
+    def set_gesture(self, gesture: str, duration: float = 0.0) -> None:
+        clean = (gesture or "none").strip().lower()
+        alias = {
+            "sapa": "wave", "hai": "wave", "lambai": "wave",
+            "menari": "dance", "joget": "dance", "goyang": "dance",
+            "angguk": "nod", "geleng": "shake", "hormat": "bow",
+            "putar": "spin", "senang": "cheer", "hore": "cheer", "happy": "cheer",
+            "sedih": "sad", "marah": "angry", "kaget": "surprised", "bingung": "confused", "malu": "shy",
+        }
+        clean = alias.get(clean, clean)
+        if clean in ("sad", "angry", "surprised", "confused", "shy"):
+            self.set_emotion(clean.upper(), duration or 4.5)
+            self.gesture = clean
+            self.gesture_timer = duration or 4.2
+            return
+        if clean == "cheer":
+            self.set_emotion("HAPPY", duration or 4.0)
+        elif clean == "wave":
+            self.set_emotion("HAPPY", 3.5)
+        elif clean == "dance":
+            self.set_emotion("HAPPY", duration or 5.5)
+        elif clean == "idle" or clean == "none":
+            self.gesture = "none"
+            self.gesture_timer = 0.0
+            self.set_emotion("NEUTRAL", 0.0)
+            return
+
+        default_durs = {
+            "wave": 3.5, "dance": 5.5, "nod": 2.5, "shake": 2.5,
+            "bow": 3.0, "cheer": 4.0, "spin": 2.5, "turn": 2.5,
+        }
+        self.gesture = clean
+        self.gesture_timer = duration if duration > 0.0 else default_durs.get(clean, 3.0)
 
     def set_state(self, state: str) -> None:
         """Set animation state safely, respecting legacy aliases."""
@@ -929,6 +1060,18 @@ class CharacterAnimator:
             self.state = AnimState.TOOL_GESTURE.value
         elif clean in ("SURPRISED", "INTERRUPTED"):
             self.state = AnimState.INTERRUPTION_RECOVERY.value
+        elif clean in ("SAD",):
+            self.state = AnimState.SAD_REACTION.value
+            self.set_emotion("SAD", 4.5)
+        elif clean in ("ANGRY",):
+            self.state = AnimState.ANGRY_REACTION.value
+            self.set_emotion("ANGRY", 4.5)
+        elif clean in ("SHY",):
+            self.state = AnimState.SHY_REACTION.value
+            self.set_emotion("SHY", 4.0)
+        elif clean in ("DANCE",):
+            self.state = AnimState.DANCING.value
+            self.set_gesture("dance")
         elif clean in ("IDLE", "SLEEPING"):
             self.state = AnimState.IDLE_BREATHING.value
         else:
@@ -978,114 +1121,407 @@ class CharacterAnimator:
             if self.gesture_timer <= 0.0:
                 self.gesture = "none"
 
-        # Determine target joint values based on active state and audio
+        if self.emotion_timer > 0.0:
+            self.emotion_timer -= dt
+            if self.emotion_timer <= 0.0:
+                self.emotion = "NEUTRAL"
+
+        # Determine target joint values based on active state, emotion, gesture, and audio
         t = self.t
         s = self.state
         a = self.amplitude
+        em = self.emotion
 
         t_head_tilt = 0.0
         t_head_nod = 0.0
         t_head_turn = 0.0
+        t_l_sh = 0.0
+        t_r_sh = 0.0
         t_l_arm_pitch = 0.0
         t_l_arm_roll = 0.0
         t_l_arm_yaw = 0.0
         t_r_arm_pitch = 0.0
         t_r_arm_roll = 0.0
         t_r_arm_yaw = 0.0
+        t_l_fp = 0.0
+        t_l_fr = 0.0
+        t_r_fp = 0.0
+        t_r_fr = 0.0
+        t_l_hw = 0.0
+        t_r_hw = 0.0
+        t_hip_x = 0.0
+        t_hip_y = 0.0
+        t_hip_roll = 0.0
+        t_hip_yaw = 0.0
+        t_torso_lean_x = 0.0
         t_torso_lean_z = 0.0
         t_torso_twist_y = 0.0
+        t_l_knee = 0.0
+        t_r_knee = 0.0
         t_breath_scale = 1.0
         t_breath_y = 0.0
         t_bob_y = 0.0
         t_lean_x = 0.0
+        t_rot_y_extra = 0.0
+
+        t_eye_happy = 0.0
+        t_eye_angry = 0.0
+        t_eye_sad = 0.0
+        t_eye_surp = 0.0
+        t_rim_col = (0.35, 0.72, 1.0)
+        t_rim_str = 0.0
 
         # 1. State-specific targets
         if s in (AnimState.ACTIVE_LISTENING.value, AnimState.ATTENTIVE.value, "LISTENING"):
             t_torso_lean_z = 0.045
-            t_head_tilt = 0.065
-            t_head_nod = 0.02
-            t_l_arm_roll = -0.04
-            t_r_arm_roll = 0.04
+            t_head_tilt = 0.075
+            t_head_nod = 0.025
+            t_l_arm_roll = 0.06
+            t_r_arm_roll = -0.06
             t_breath_y = math.sin(t * 2 * math.pi * 0.5) * 0.008
+            t_rim_col = (0.15, 0.88, 0.68)
+            t_rim_str = 0.35
 
         elif s in (AnimState.ACKNOWLEDGING.value, "HEARD_USER", AnimState.HEARD_USER.value):
-            t_head_nod = 0.11 * max(0.0, math.sin(t * 8.0))
-            t_torso_lean_z = 0.02
+            t_head_nod = 0.14 * max(0.0, math.sin(t * 8.0))
+            t_torso_lean_x = 0.04
+            t_rim_col = (0.25, 0.82, 1.0)
+            t_rim_str = 0.35
 
         elif s in (AnimState.THINKING.value, "THINKING"):
-            t_head_tilt = math.sin(t * 1.5) * 0.075
-            t_head_nod = -0.035
-            t_torso_lean_z = 0.015
-            t_r_arm_roll = 0.06
+            t_head_tilt = math.sin(t * 1.5) * 0.10
+            t_head_nod = -0.05
+            t_torso_lean_z = 0.025
+            t_r_arm_pitch = -0.45
+            t_r_arm_roll = -0.18
+            t_r_fp = -0.65
+            t_rim_col = (0.45, 0.60, 1.0)
+            t_rim_str = 0.40
 
         elif s in (AnimState.DEEP_THINKING.value, "DEEP_THINKING"):
-            t_head_tilt = 0.04
-            t_head_turn = math.sin(t * 1.2) * 0.06
-            t_torso_twist_y = math.sin(t * 1.0) * 0.05
-            t_r_arm_pitch = 0.20
-            t_r_arm_roll = 0.08
+            t_head_tilt = 0.06
+            t_head_turn = math.sin(t * 1.2) * 0.10
+            t_torso_twist_y = math.sin(t * 1.0) * 0.07
+            t_r_arm_pitch = -0.65
+            t_r_arm_roll = -0.18
+            t_r_fp = -0.75
+            t_l_arm_pitch = -0.25
+            t_rot_y_extra = math.sin(t * 2 * math.pi * 0.5) * 6.0
+            t_rim_col = (0.75, 0.40, 1.0)
+            t_rim_str = 0.55
 
         elif s in (AnimState.TOOL_GESTURE.value, AnimState.TOOL_WORKING.value, "TOOL_WORKING"):
-            t_r_arm_pitch = 0.32 + math.sin(t * 3.5) * 0.08
-            t_r_arm_roll = 0.14
-            t_head_nod = 0.03
+            t_r_arm_pitch = -0.55 + math.sin(t * 3.5) * 0.14
+            t_r_arm_roll = -0.24
+            t_r_fp = -0.55
+            t_head_nod = 0.05
+            t_rim_col = (0.20, 0.78, 1.0)
+            t_rim_str = 0.45
 
         elif s in (AnimState.SPEECH_GESTURE.value, AnimState.SPEAKING.value, "SPEAKING"):
-            # Synchronized mouthless Baymax speech motion
-            t_head_nod = math.sin(t * 15.0) * a * 0.075
-            t_breath_scale = 1.0 + a * 0.05
-            t_r_arm_pitch = 0.26 + math.sin(t * 4.0) * a * 0.22
-            t_r_arm_roll = 0.12 + math.cos(t * 3.5) * a * 0.10
-            t_l_arm_roll = -0.04 - a * 0.04
-            t_bob_y = math.sin(t * 14.0) * a * 0.012
+            # Expressive mouthless hand/forearm/head delivery scaled by live TTS RMS amplitude
+            t_head_nod = math.sin(t * 10.5) * max(0.03, a * 0.11)
+            t_head_tilt = math.sin(t * 2.2) * (0.04 + a * 0.06)
+            t_breath_scale = 1.0 + a * 0.045
+            t_r_arm_pitch = -0.35 - math.sin(t * 3.8) * (0.08 + a * 0.25)
+            t_r_arm_roll = -0.16 - math.cos(t * 3.2) * (0.06 + a * 0.14)
+            t_r_fp = -0.35 - a * 0.28
+            t_l_arm_pitch = -0.22 - math.cos(t * 3.3) * (0.06 + a * 0.18)
+            t_l_arm_roll = 0.12 + math.sin(t * 2.9) * (0.05 + a * 0.12)
+            t_l_fp = -0.25 - a * 0.20
+            t_bob_y = math.sin(t * 12.0) * a * 0.012
+            t_rim_col = (0.30, 0.75, 1.0)
+            t_rim_str = 0.30 + a * 0.50
 
         elif s in (AnimState.INTERRUPTION_RECOVERY.value, AnimState.SURPRISED.value, "SURPRISED"):
-            t_torso_lean_z = 0.05
-            t_head_tilt = 0.07
-            t_head_nod = -0.02
-            t_l_arm_roll = -0.05
-            t_r_arm_roll = 0.05
+            t_torso_lean_x = -0.10
+            t_head_nod = -0.08
+            t_l_arm_pitch = -0.75
+            t_l_arm_roll = 0.38
+            t_r_arm_pitch = -0.75
+            t_r_arm_roll = -0.38
+            t_l_fp = -0.65
+            t_r_fp = -0.65
+            t_eye_surp = 0.90
+            t_rim_col = (1.0, 0.78, 0.25)
+            t_rim_str = 0.75
 
         elif s in (AnimState.HAPPY_REACTION.value, AnimState.HAPPY.value, "HAPPY"):
-            t_bob_y = abs(math.sin(t * 2 * math.pi * 2.2)) * 0.04
-            t_head_tilt = math.sin(t * 4.0) * 0.05
+            t_hip_y = abs(math.sin(t * 6.5)) * 0.06
+            t_l_arm_roll = 1.35 + math.sin(t * 6.5) * 0.20
+            t_r_arm_roll = -1.35 - math.sin(t * 6.5) * 0.20
+            t_l_fp = -0.35
+            t_r_fp = -0.35
+            t_head_tilt = math.sin(t * 4.0) * 0.08
+            t_eye_happy = 1.0
+            t_rim_col = (1.0, 0.85, 0.30)
+            t_rim_str = 0.65
+
+        elif s in (AnimState.SAD_REACTION.value, "SAD"):
+            t_head_nod = 0.30
+            t_torso_lean_x = 0.12
+            t_l_sh = -0.14
+            t_r_sh = -0.14
+            t_l_arm_pitch = -0.12
+            t_r_arm_pitch = -0.12
+            t_l_arm_roll = -0.04
+            t_r_arm_roll = 0.04
+            t_eye_sad = 1.0
+            t_rim_col = (0.20, 0.45, 1.0)
+            t_rim_str = 0.75
+
+        elif s in (AnimState.ANGRY_REACTION.value, "ANGRY"):
+            tremor = math.sin(t * 28.0) * 0.015
+            t_torso_lean_x = 0.14
+            t_head_nod = 0.12
+            t_head_turn = tremor
+            t_l_sh = 0.16
+            t_r_sh = 0.16
+            t_l_arm_roll = 0.52
+            t_r_arm_roll = -0.52
+            t_l_arm_pitch = -0.45
+            t_r_arm_pitch = -0.45
+            t_l_fp = -0.95
+            t_r_fp = -0.95
+            t_eye_angry = 1.0
+            t_rim_col = (1.0, 0.22, 0.12)
+            t_rim_str = 0.95
+
+        elif s in (AnimState.SHY_REACTION.value, "SHY"):
+            t_head_tilt = 0.18
+            t_head_nod = 0.14
+            t_l_arm_pitch = -0.25
+            t_r_arm_pitch = -0.25
+            t_l_arm_roll = -0.04
+            t_r_arm_roll = 0.04
+            t_torso_twist_y = math.sin(t * 2.5) * 0.10
+            t_eye_happy = 0.55
+            t_rim_col = (1.0, 0.45, 0.65)
+            t_rim_str = 0.55
 
         elif s in (AnimState.CONFUSED_REACTION.value, AnimState.CONFUSED.value, "CONFUSED"):
-            t_head_tilt = 0.09
-            t_head_nod = -0.02
+            t_head_tilt = 0.26
+            t_head_nod = -0.03
+            t_r_arm_roll = -0.55
+            t_r_arm_pitch = -0.35
+            t_r_fp = -0.85
+            t_eye_sad = 0.30
+            t_rim_col = (0.95, 0.72, 0.25)
+            t_rim_str = 0.45
 
         else:  # IDLE_BREATHING / default
             speed = 0.45
-            t_breath_y = math.sin(t * 2 * math.pi * speed) * 0.012
-            t_breath_scale = 1.0 + math.sin(t * 2 * math.pi * speed) * 0.02
-            t_head_tilt = math.sin(t * 0.8) * 0.015
+            t_breath_y = math.sin(t * 2 * math.pi * speed) * 0.010
+            t_breath_scale = 1.0 + math.sin(t * 2 * math.pi * speed) * 0.025
+            t_head_tilt = math.sin(t * 0.8) * 0.025
+            t_l_arm_roll = 0.04 + math.sin(t * 0.9) * 0.015
+            t_r_arm_roll = -0.04 - math.sin(t * 0.9) * 0.015
 
-        # 2. Gestural overlays
-        if self.gesture == "wave":
-            t_l_arm_roll = -1.15
-            t_l_arm_pitch = math.sin(t * 9.0) * 0.28
-        elif self.gesture == "nod":
-            t_head_nod = math.sin(t * 8.0) * 0.10
-        elif self.gesture == "turn":
-            t_head_turn = math.sin(t * 4.0) * 0.25
+        # 2. Persistent emotion overlay (stays active even while speaking!)
+        if em == "HAPPY":
+            t_eye_happy = max(t_eye_happy, 0.95)
+            t_rim_col = (1.0, 0.85, 0.30)
+            t_rim_str = max(t_rim_str, 0.60)
+        elif em == "SAD":
+            t_eye_sad = max(t_eye_sad, 1.0)
+            t_head_nod += 0.24
+            t_torso_lean_x += 0.08
+            t_l_sh = -0.14
+            t_r_sh = -0.14
+            t_rim_col = (0.20, 0.45, 1.0)
+            t_rim_str = max(t_rim_str, 0.75)
+        elif em == "ANGRY":
+            t_eye_angry = max(t_eye_angry, 1.0)
+            t_torso_lean_x += 0.12
+            t_head_nod += 0.09
+            t_l_sh = 0.15
+            t_r_sh = 0.15
+            t_l_arm_roll = max(t_l_arm_roll, 0.48)
+            t_r_arm_roll = min(t_r_arm_roll, -0.48)
+            t_l_fp = min(t_l_fp, -0.75)
+            t_r_fp = min(t_r_fp, -0.75)
+            t_rim_col = (1.0, 0.22, 0.12)
+            t_rim_str = max(t_rim_str, 0.95)
+        elif em == "SURPRISED":
+            t_eye_surp = max(t_eye_surp, 1.0)
+            t_rim_col = (1.0, 0.80, 0.25)
+            t_rim_str = max(t_rim_str, 0.70)
+        elif em == "CONFUSED":
+            t_head_tilt = 0.26
+            t_rim_col = (0.95, 0.72, 0.25)
+            t_rim_str = max(t_rim_str, 0.50)
+        elif em == "SHY":
+            t_eye_happy = max(t_eye_happy, 0.55)
+            t_head_tilt = 0.18
+            t_rim_col = (1.0, 0.45, 0.65)
+            t_rim_str = max(t_rim_str, 0.55)
 
-        # 3. Smooth delta-time interpolation (lerp)
-        blend_spd = 25.0 if s in (AnimState.INTERRUPTION_RECOVERY.value, "SURPRISED") else 8.0
-        self.head_tilt += (t_head_tilt - self.head_tilt) * min(1.0, dt * blend_spd)
-        self.head_nod += (t_head_nod - self.head_nod) * min(1.0, dt * blend_spd)
-        self.head_turn += (t_head_turn - self.head_turn) * min(1.0, dt * blend_spd)
-        self.l_arm_pitch += (t_l_arm_pitch - self.l_arm_pitch) * min(1.0, dt * blend_spd)
-        self.l_arm_roll += (t_l_arm_roll - self.l_arm_roll) * min(1.0, dt * blend_spd)
-        self.l_arm_yaw += (t_l_arm_yaw - self.l_arm_yaw) * min(1.0, dt * blend_spd)
-        self.r_arm_pitch += (t_r_arm_pitch - self.r_arm_pitch) * min(1.0, dt * blend_spd)
-        self.r_arm_roll += (t_r_arm_roll - self.r_arm_roll) * min(1.0, dt * blend_spd)
-        self.r_arm_yaw += (t_r_arm_yaw - self.r_arm_yaw) * min(1.0, dt * blend_spd)
-        self.torso_lean_z += (t_torso_lean_z - self.torso_lean_z) * min(1.0, dt * blend_spd)
-        self.torso_twist_y += (t_torso_twist_y - self.torso_twist_y) * min(1.0, dt * blend_spd)
+        # 3. Full-body 32-joint gestural overlays
+        g = self.gesture
+        if g == "wave":
+            t_l_sh = 0.08
+            t_l_arm_roll = 1.48
+            t_l_arm_pitch = -0.22
+            t_l_fr = 0.28 + math.sin(t * 10.5) * 0.38
+            t_l_hw = math.sin(t * 10.5 + 0.5) * 0.30
+            t_torso_lean_z = -0.05
+            t_head_tilt = -0.12
+            t_eye_happy = 0.95
+            t_rim_col = (0.35, 0.90, 1.0)
+            t_rim_str = 0.60
+        elif g == "dance":
+            beat = t * 5.8
+            t_hip_x = math.sin(beat) * 0.06
+            t_hip_y = abs(math.sin(beat)) * 0.055
+            t_hip_roll = math.sin(beat) * 0.09
+            t_torso_twist_y = math.sin(beat) * 0.22
+            t_torso_lean_z = -math.sin(beat) * 0.10
+            t_head_tilt = math.sin(beat) * 0.14
+            t_head_nod = math.sin(beat * 2.0) * 0.07
+            t_l_arm_roll = 0.65 + math.sin(beat) * 0.45
+            t_r_arm_roll = -0.65 + math.sin(beat) * 0.45
+            t_l_arm_pitch = -0.35 + math.cos(beat) * 0.25
+            t_r_arm_pitch = -0.35 - math.cos(beat) * 0.25
+            t_l_fp = -0.45 + math.sin(beat * 2.0) * 0.20
+            t_r_fp = -0.45 - math.sin(beat * 2.0) * 0.20
+            t_l_knee = max(0.0, math.sin(beat)) * 0.32
+            t_r_knee = max(0.0, -math.sin(beat)) * 0.32
+            t_eye_happy = 1.0
+            t_rim_col = (0.3 + 0.6 * (0.5 + 0.5 * math.sin(beat)), 0.75, 1.0 - 0.5 * (0.5 + 0.5 * math.sin(beat)))
+            t_rim_str = 0.80
+        elif g == "cheer":
+            t_hip_y = abs(math.sin(t * 7.5)) * 0.075
+            t_l_sh = 0.18
+            t_r_sh = 0.18
+            t_l_arm_roll = 1.75 + math.sin(t * 8.0) * 0.18
+            t_r_arm_roll = -1.75 - math.sin(t * 8.0) * 0.18
+            t_l_fp = -0.25
+            t_r_fp = -0.25
+            t_eye_happy = 1.0
+            t_rim_col = (1.0, 0.85, 0.30)
+            t_rim_str = 0.85
+        elif g == "nod":
+            t_head_nod = math.sin(t * 9.0) * 0.22
+        elif g == "shake":
+            t_head_turn = math.sin(t * 10.0) * 0.36
+        elif g == "turn":
+            t_head_turn = math.sin(t * 4.0) * 0.42
+        elif g == "bow":
+            t_torso_lean_x = 0.38
+            t_head_nod = 0.24
+            t_l_arm_pitch = -0.10
+            t_r_arm_pitch = -0.10
+            t_l_arm_roll = 0.05
+            t_r_arm_roll = -0.05
+        elif g == "spin":
+            t_rot_y_extra = (t * 260.0) % 360.0
+            t_l_arm_roll = 0.75
+            t_r_arm_roll = -0.75
+        elif g == "angry":
+            tremor = math.sin(t * 30.0) * 0.018
+            t_torso_lean_x = 0.14
+            t_head_nod = 0.13
+            t_head_turn = tremor
+            t_l_sh = 0.12
+            t_r_sh = 0.12
+            t_l_arm_roll = 0.28
+            t_r_arm_roll = -0.28
+            t_l_arm_pitch = -0.26
+            t_r_arm_pitch = -0.26
+            t_l_fp = -0.45
+            t_r_fp = -0.45
+            t_eye_angry = 1.0
+            t_rim_col = (1.0, 0.20, 0.10)
+            t_rim_str = 1.0
+        elif g == "sad":
+            t_head_nod = 0.32
+            t_torso_lean_x = 0.12
+            t_l_sh = -0.16
+            t_r_sh = -0.16
+            t_l_arm_pitch = -0.14
+            t_r_arm_pitch = -0.14
+            t_l_arm_roll = -0.04
+            t_r_arm_roll = 0.04
+            t_eye_sad = 1.0
+            t_rim_col = (0.20, 0.45, 1.0)
+            t_rim_str = 0.85
+        elif g == "surprised":
+            t_torso_lean_x = -0.12
+            t_head_nod = -0.10
+            t_l_arm_roll = 0.55
+            t_r_arm_roll = -0.55
+            t_l_arm_pitch = -0.82
+            t_r_arm_pitch = -0.82
+            t_l_fp = -0.78
+            t_r_fp = -0.78
+            t_eye_surp = 1.0
+            t_rim_col = (1.0, 0.82, 0.25)
+            t_rim_str = 0.80
+        elif g == "confused":
+            t_head_tilt = 0.28
+            t_r_arm_roll = -0.62
+            t_r_arm_pitch = -0.40
+            t_r_fp = -0.95
+            t_eye_sad = 0.35
+            t_rim_col = (0.95, 0.72, 0.25)
+            t_rim_str = 0.55
+        elif g == "shy":
+            t_head_tilt = 0.22
+            t_head_nod = 0.16
+            t_torso_twist_y = math.sin(t * 2.5) * 0.14
+            t_l_arm_pitch = -0.25
+            t_r_arm_pitch = -0.25
+            t_l_arm_roll = -0.04
+            t_r_arm_roll = 0.04
+            t_eye_happy = 0.65
+            t_rim_col = (1.0, 0.45, 0.65)
+            t_rim_str = 0.65
+
+        # 4. Smooth delta-time interpolation (lerp)
+        blend_spd = 25.0 if s in (AnimState.INTERRUPTION_RECOVERY.value, "SURPRISED") else 9.0
+        k = min(1.0, dt * blend_spd)
+        kf = min(1.0, dt * 10.0)
+        self.head_tilt += (t_head_tilt - self.head_tilt) * k
+        self.head_nod += (t_head_nod - self.head_nod) * k
+        self.head_turn += (t_head_turn - self.head_turn) * k
+        self.l_shoulder_lift += (t_l_sh - self.l_shoulder_lift) * k
+        self.r_shoulder_lift += (t_r_sh - self.r_shoulder_lift) * k
+        self.l_arm_pitch += (t_l_arm_pitch - self.l_arm_pitch) * k
+        self.l_arm_roll += (t_l_arm_roll - self.l_arm_roll) * k
+        self.l_arm_yaw += (t_l_arm_yaw - self.l_arm_yaw) * k
+        self.r_arm_pitch += (t_r_arm_pitch - self.r_arm_pitch) * k
+        self.r_arm_roll += (t_r_arm_roll - self.r_arm_roll) * k
+        self.r_arm_yaw += (t_r_arm_yaw - self.r_arm_yaw) * k
+        self.l_forearm_pitch += (t_l_fp - self.l_forearm_pitch) * k
+        self.l_forearm_roll += (t_l_fr - self.l_forearm_roll) * k
+        self.r_forearm_pitch += (t_r_fp - self.r_forearm_pitch) * k
+        self.r_forearm_roll += (t_r_fr - self.r_forearm_roll) * k
+        self.l_hand_wave += (t_l_hw - self.l_hand_wave) * k
+        self.r_hand_wave += (t_r_hw - self.r_hand_wave) * k
+        self.hip_x += (t_hip_x - self.hip_x) * k
+        self.hip_y += (t_hip_y - self.hip_y) * k
+        self.hip_roll += (t_hip_roll - self.hip_roll) * k
+        self.hip_yaw += (t_hip_yaw - self.hip_yaw) * k
+        self.torso_lean_x += (t_torso_lean_x - self.torso_lean_x) * k
+        self.torso_lean_z += (t_torso_lean_z - self.torso_lean_z) * k
+        self.torso_twist_y += (t_torso_twist_y - self.torso_twist_y) * k
+        self.l_knee_bend += (t_l_knee - self.l_knee_bend) * k
+        self.r_knee_bend += (t_r_knee - self.r_knee_bend) * k
         self.breath_scale += (t_breath_scale - self.breath_scale) * min(1.0, dt * 6.0)
         self.breath_y += (t_breath_y - self.breath_y) * min(1.0, dt * 6.0)
-        self.bob_y += (t_bob_y - self.bob_y) * min(1.0, dt * 10.0)
-        self.lean_x += (t_lean_x - self.lean_x) * min(1.0, dt * blend_spd)
+        self.bob_y += (t_bob_y - self.bob_y) * kf
+        self.lean_x += (t_lean_x - self.lean_x) * k
+        self.rot_y_extra = t_rot_y_extra
+        self.eye_happy += (t_eye_happy - self.eye_happy) * kf
+        self.eye_angry += (t_eye_angry - self.eye_angry) * kf
+        self.eye_sad += (t_eye_sad - self.eye_sad) * kf
+        self.eye_surprise += (t_eye_surp - self.eye_surprise) * kf
+        self.rim_color = (
+            self.rim_color[0] + (t_rim_col[0] - self.rim_color[0]) * kf,
+            self.rim_color[1] + (t_rim_col[1] - self.rim_color[1]) * kf,
+            self.rim_color[2] + (t_rim_col[2] - self.rim_color[2]) * kf,
+        )
+        self.rim_strength += (t_rim_str - self.rim_strength) * kf
 
     def get_params(self) -> dict[str, float]:
         """Return animation parameters for this frame."""
@@ -1123,31 +1559,49 @@ class CharacterAnimator:
         blink_phase = (t % blink_period) / blink_period
         blink = max(0.0, 1.0 - abs(blink_phase - 0.02) / 0.008) if blink_phase < 0.03 else 0.0
 
-        # Subtle rotation wiggle in DEEP_THINKING
-        rot_y_extra = 0.0
-        if s == AnimState.DEEP_THINKING.value:
-            rot_y_extra = math.sin(t * 2 * math.pi * 0.5) * 6.0
-
         return {
             "head_tilt": self.head_tilt,
             "head_nod": self.head_nod,
             "head_turn": self.head_turn,
+            "l_shoulder_lift": self.l_shoulder_lift,
+            "r_shoulder_lift": self.r_shoulder_lift,
             "l_arm_pitch": self.l_arm_pitch,
             "l_arm_roll": self.l_arm_roll,
             "l_arm_yaw": self.l_arm_yaw,
             "r_arm_pitch": self.r_arm_pitch,
             "r_arm_roll": self.r_arm_roll,
             "r_arm_yaw": self.r_arm_yaw,
+            "l_forearm_pitch": self.l_forearm_pitch,
+            "l_forearm_roll": self.l_forearm_roll,
+            "r_forearm_pitch": self.r_forearm_pitch,
+            "r_forearm_roll": self.r_forearm_roll,
+            "l_hand_wave": self.l_hand_wave,
+            "r_hand_wave": self.r_hand_wave,
+            "hip_x": self.hip_x,
+            "hip_y": self.hip_y,
+            "hip_roll": self.hip_roll,
+            "hip_yaw": self.hip_yaw,
+            "torso_lean_x": self.torso_lean_x,
             "torso_lean_z": self.torso_lean_z,
             "torso_twist_y": self.torso_twist_y,
+            "l_knee_bend": self.l_knee_bend,
+            "r_knee_bend": self.r_knee_bend,
             "breath_y": self.breath_y,
             "breath_scale": self.breath_scale,
             "bob_y": self.bob_y,
             "lean_x": self.lean_x,
             "brow_raise": 0.0,
             "blink": blink,
+            "eye_happy": self.eye_happy,
+            "eye_angry": self.eye_angry,
+            "eye_sad": self.eye_sad,
+            "eye_surprise": self.eye_surprise,
+            "rim_r": self.rim_color[0],
+            "rim_g": self.rim_color[1],
+            "rim_b": self.rim_color[2],
+            "rim_strength": self.rim_strength,
             "mouth_open": 0.0,
-            "rot_y_extra": rot_y_extra,
+            "rot_y_extra": self.rot_y_extra,
             "morph_progress": self.morph_progress,
             "wave_bob": self.wave_bob,
             "animation_enabled": 1.0,
@@ -1288,6 +1742,93 @@ class InteractionManager:
         self.rot_start_cy: float = 0.0
         self.rot_start_yaw: float = 0.0
         self.rot_start_pitch: float = 0.0
+        self.on_menu_action: Any = None
+
+    def _show_native_context_menu(self, window: Any) -> None:
+        """Display native Windows Win32 popup context menu on right-click (zero extra dependencies)."""
+        if os.name != "nt" or self.on_menu_action is None:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            user32.CreatePopupMenu.argtypes = []
+            user32.CreatePopupMenu.restype = wintypes.HMENU
+            user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR]
+            user32.AppendMenuW.restype = wintypes.BOOL
+            user32.DestroyMenu.argtypes = [wintypes.HMENU]
+            user32.DestroyMenu.restype = wintypes.BOOL
+            user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            user32.SetForegroundWindow.restype = wintypes.BOOL
+            user32.TrackPopupMenu.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, ctypes.c_void_p]
+            user32.TrackPopupMenu.restype = ctypes.c_int
+            hmenu = user32.CreatePopupMenu()
+            if not hmenu:
+                return
+            try:
+                MF_STRING = 0x0000
+                MF_SEPARATOR = 0x0800
+                TPM_RIGHTBUTTON = 0x0002
+                TPM_RETURNCMD = 0x0100
+                TPM_NONOTIFY = 0x0080
+
+                items = [
+                    (101, "Buka / Sembunyikan Percakapan"),
+                    (0, None),
+                    (201, "Gestur: Sapa (Hai)"),
+                    (202, "Gestur: Menari"),
+                    (203, "Gestur: Hormat"),
+                    (204, "Emosi: Senang"),
+                    (205, "Emosi: Sedih"),
+                    (206, "Emosi: Marah"),
+                    (207, "Emosi: Kaget"),
+                    (208, "Emosi: Bingung"),
+                    (0, None),
+                    (301, "Mode FAST (White)"),
+                    (302, "Mode DEEP (Armored)"),
+                    (0, None),
+                    (401, "Mute / Unmute Mikrofon"),
+                    (402, "Hentikan Suara"),
+                    (403, "Reset Posisi 3D"),
+                    (0, None),
+                    (501, "Keluar OpenBagus"),
+                ]
+                action_map = {
+                    101: "host:toggle_chat",
+                    201: "local:gesture:wave",
+                    202: "local:gesture:dance",
+                    203: "local:gesture:bow",
+                    204: "local:emotion:happy",
+                    205: "local:emotion:sad",
+                    206: "local:emotion:angry",
+                    207: "local:emotion:surprised",
+                    208: "local:emotion:confused",
+                    301: "host:mode_fast",
+                    302: "host:mode_deep",
+                    401: "host:toggle_mute",
+                    402: "host:stop_speaking",
+                    403: "local:reset_transform",
+                    501: "host:quit_app",
+                }
+                for item_id, label in items:
+                    if label is None:
+                        user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                    else:
+                        user32.AppendMenuW(hmenu, MF_STRING, item_id, label)
+
+                pt = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(pt))
+                hwnd = glfw.get_win32_window(window) if hasattr(glfw, "get_win32_window") else 0
+                if hwnd:
+                    user32.SetForegroundWindow(hwnd)
+                cmd_id = user32.TrackPopupMenu(hmenu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd or 0, None)
+                if cmd_id in action_map:
+                    self.on_menu_action(action_map[cmd_id])
+            finally:
+                user32.DestroyMenu(hmenu)
+        except Exception as exc:
+            print(f"[Bagusmax] Context menu error: {exc}", file=sys.stderr)
 
     def handle_mouse_button(self, window: Any, button: int, action: int, mods: int) -> None:
         if not self.interactive_mode:
@@ -1331,6 +1872,8 @@ class InteractionManager:
                 if self.is_right_dragging:
                     self.is_right_dragging = False
                     self.save_now()
+                else:
+                    self._show_native_context_menu(window)
 
     def handle_cursor_pos(self, window: Any, xpos: float, ypos: float) -> None:
         if not self.interactive_mode:
@@ -1562,25 +2105,44 @@ class GPUModelBuffers:
         self.vao: Any = None
         self.last_params: dict[str, float] = {}
         self.is_rest_pose: bool = True
+        self._gpu_skinning: bool = hasattr(prog, "_glo") and ("in_joints" in prog)
         self._allocate()
 
     def _allocate(self) -> None:
         try:
             from openbagus.companion.model_loader import get_model_asset
             asset = get_model_asset(self.form)
-            v_data = asset._neutral_vdata
             i_data = asset._neutral_idata
 
             # Static IBO: topology is fixed, never reallocated or modified
             self.ibo = self.ctx.buffer(i_data.astype("i4").tobytes())
-            # Dynamic VBO: sized for full model vertex data, allows dynamic in-place updates via vbo.write()
-            self.vbo = self.ctx.buffer(v_data.astype("f4").tobytes(), dynamic=True)
-            # Persistent VAO
-            self.vao = self.ctx.vertex_array(
-                self.prog,
-                [(self.vbo, "3f 3f 3f 2f", "in_position", "in_normal", "in_color", "in_material")],
-                index_buffer=self.ibo,
-            )
+            if self._gpu_skinning and asset._skinned_vdata is not None:
+                # Persistent GPU-skinned VBO (21 floats/vert); never re-uploaded during animation!
+                self.vbo = self.ctx.buffer(asset._skinned_vdata.astype("f4").tobytes(), dynamic=False)
+                self.vao = self.ctx.vertex_array(
+                    self.prog,
+                    [(self.vbo, "3f 3f 3f 2f 4f 4f 2f", "in_position", "in_normal", "in_color", "in_material", "in_joints", "in_weights", "in_part_flags")],
+                    index_buffer=self.ibo,
+                )
+                if "joint_matrices" in self.prog:
+                    ident = np.repeat(np.eye(4, dtype=np.float32)[None, :, :], 32, axis=0)
+                    self.prog["joint_matrices"].write(ident.tobytes())
+                if "eye_expr" in self.prog:
+                    self.prog["eye_expr"].value = (0.0, 0.0, 0.0, 0.0)
+                if "eye_surprise" in self.prog:
+                    self.prog["eye_surprise"].value = 0.0
+                if "emotion_rim_color" in self.prog:
+                    self.prog["emotion_rim_color"].value = (0.35, 0.72, 1.0)
+                if "emotion_rim_strength" in self.prog:
+                    self.prog["emotion_rim_strength"].value = 0.0
+            else:
+                v_data = asset._neutral_vdata
+                self.vbo = self.ctx.buffer(v_data.astype("f4").tobytes(), dynamic=True)
+                self.vao = self.ctx.vertex_array(
+                    self.prog,
+                    [(self.vbo, "3f 3f 3f 2f", "in_position", "in_normal", "in_color", "in_material")],
+                    index_buffer=self.ibo,
+                )
             self.is_rest_pose = True
             self.last_params = {}
         except Exception as exc:
@@ -1590,7 +2152,34 @@ class GPUModelBuffers:
             raise RuntimeError(err_msg) from exc
 
     def update_if_needed(self, params: dict[str, float]) -> None:
-        """Update dynamic VBO in-place only when genuine deformation occurs."""
+        """Update 32-joint GPU skin uniforms at 60 FPS (or dynamic VBO in CPU mock fallback)."""
+        if self._gpu_skinning:
+            from openbagus.companion.model_loader import compute_skin_matrices
+            mats = compute_skin_matrices(self.form, params)
+            # Transpose each 4x4 matrix to column-major bytes for GLSL uniform array
+            col_major = np.ascontiguousarray(mats[:32].transpose(0, 2, 1), dtype=np.float32)
+            if "joint_matrices" in self.prog:
+                self.prog["joint_matrices"].write(col_major.tobytes())
+            if "eye_expr" in self.prog:
+                self.prog["eye_expr"].value = (
+                    float(params.get("blink", 0.0)),
+                    float(params.get("eye_happy", 0.0)),
+                    float(params.get("eye_angry", 0.0)),
+                    float(params.get("eye_sad", 0.0)),
+                )
+            if "eye_surprise" in self.prog:
+                self.prog["eye_surprise"].value = float(params.get("eye_surprise", 0.0))
+            if "emotion_rim_color" in self.prog:
+                self.prog["emotion_rim_color"].value = (
+                    float(params.get("rim_r", 0.35)),
+                    float(params.get("rim_g", 0.72)),
+                    float(params.get("rim_b", 1.0)),
+                )
+            if "emotion_rim_strength" in self.prog:
+                self.prog["emotion_rim_strength"].value = float(params.get("rim_strength", 0.0))
+            self.is_rest_pose = False
+            return
+
         blink = max(0.0, min(1.0, float(params.get("blink", 0.0))))
         head_nod = float(params.get("head_nod", 0.0))
         head_turn = float(params.get("head_turn", 0.0))
@@ -1680,7 +2269,18 @@ class IPCServer:
         self._window_should_close: bool = False
         self._screenshot_queue: list[str] = []
         self._command_queue: list[tuple[str, dict[str, Any]]] = []
+        self._host_actions: list[str] = []
         self._queue_lock = threading.Lock()
+
+    def queue_host_action(self, action: str) -> None:
+        with self._queue_lock:
+            self._host_actions.append(str(action))
+
+    def drain_host_actions(self) -> list[str]:
+        with self._queue_lock:
+            acts = self._host_actions[:]
+            self._host_actions.clear()
+            return acts
 
     def drain_commands(self) -> list[tuple[str, dict[str, Any]]]:
         with self._queue_lock:
@@ -1906,6 +2506,11 @@ class IPCServer:
         elif event == "companion.trigger_gesture":
             with self._queue_lock:
                 self._command_queue.append(("trigger_gesture", payload))
+        elif event == "companion.set_emotion":
+            with self._queue_lock:
+                self._command_queue.append(("set_emotion", payload))
+        elif event == "companion.poll_actions":
+            return {"status": "ok", "actions": self.drain_host_actions()}
         elif event == "companion.save_preferences":
             with self._queue_lock:
                 self._command_queue.append(("save_preferences", payload))
@@ -1971,10 +2576,10 @@ def run_renderer(port: int) -> None:
         glfw.window_hint(glfw.MOUSE_PASSTHROUGH, glfw.TRUE)
     glfw.window_hint(glfw.SAMPLES, 4)  # MSAA
 
-    window = glfw.create_window(interaction.win_w, interaction.win_h, "BAGUSMAX 3D Companion", None, None)
+    window = glfw.create_window(interaction.win_w, interaction.win_h, "Bagusmax 3D", None, None)
     if not window and hasattr(glfw, "TRANSPARENT_FRAMEBUFFER"):
         glfw.window_hint(glfw.TRANSPARENT_FRAMEBUFFER, glfw.FALSE)
-        window = glfw.create_window(interaction.win_w, interaction.win_h, "BAGUSMAX 3D Companion", None, None)
+        window = glfw.create_window(interaction.win_w, interaction.win_h, "Bagusmax 3D", None, None)
     if not window:
         glfw.terminate()
         print("[BAGUSMAX] Window creation failed", file=sys.stderr)
@@ -2017,6 +2622,19 @@ def run_renderer(port: int) -> None:
     animator = CharacterAnimator()
     running_flag: list[bool] = [True]
     ipc = IPCServer(port=port, animator=animator, running_flag=running_flag, interaction=interaction, readiness=readiness)
+
+    def _on_menu_action(act: str) -> None:
+        if act.startswith("local:gesture:"):
+            animator.set_gesture(act.split(":", 2)[2])
+        elif act.startswith("local:emotion:"):
+            animator.set_emotion(act.split(":", 2)[2], 4.5)
+        elif act == "local:reset_transform":
+            with ipc._queue_lock:
+                ipc._command_queue.append(("reset_transform", {}))
+        elif act.startswith("host:"):
+            ipc.queue_host_action(act[5:])
+
+    interaction.on_menu_action = _on_menu_action
     ipc.start()
 
     # Pre-verify GLB asset
@@ -2041,11 +2659,11 @@ def run_renderer(port: int) -> None:
         readiness.buffers_created = False
         raise RuntimeError(err_msg) from exc
 
-    # Camera: centered on authentic Codex BAGUSMAX body (center Y=0.85, height 1.68m)
-    cam_pos = Vector3([0.0, 0.85, 2.85])
+    # Camera: framed cleanly so outstretched waving hands & dancing arms stay inside popup
+    cam_pos = Vector3([0.0, 0.92, 4.20])
     last_fb_w, last_fb_h = glfw.get_framebuffer_size(window)
     proj = Matrix44.perspective_projection(38.0, last_fb_w / last_fb_h if last_fb_h else 1.0, 0.1, 50.0, dtype="f4")
-    view = Matrix44.look_at(cam_pos, Vector3([0.0, 0.85, 0.0]), Vector3([0.0, 1.0, 0.0]), dtype="f4")
+    view = Matrix44.look_at(cam_pos, Vector3([0.0, 0.88, 0.0]), Vector3([0.0, 1.0, 0.0]), dtype="f4")
 
     # Studio 3-point lighting & PBR Environment
     prog["proj"].write(proj)
@@ -2104,8 +2722,9 @@ def run_renderer(port: int) -> None:
             elif cmd == "set_animation_enabled":
                 animator.animation_enabled = bool(pld.get("enabled", True))
             elif cmd == "trigger_gesture":
-                animator.gesture = str(pld.get("gesture", "wave"))
-                animator.gesture_timer = 2.0
+                animator.set_gesture(str(pld.get("gesture", "wave")), float(pld.get("duration", 0.0) or 0.0))
+            elif cmd == "set_emotion":
+                animator.set_emotion(str(pld.get("emotion", "neutral")), float(pld.get("duration", 4.5) or 4.5))
             elif cmd == "save_preferences":
                 interaction.save_now()
             elif cmd == "reset_preferences":

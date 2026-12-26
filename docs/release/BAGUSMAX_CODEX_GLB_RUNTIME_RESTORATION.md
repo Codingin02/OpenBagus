@@ -314,3 +314,22 @@ Running `_installed/OpenBagus/OpenBagus.exe --internal-companion-renderer --port
   - SHA-256: `188b8ff6796d122477cbfe28cb47eb01c2964f2748766867a334d51945a464af`
   - Silently installed into `E:\Projects\Tools Windows\OpenBagus\_installed\OpenBagus` with user `openbagus.json` (`d89638...`) and canonical `models/` preserved untouched.
   - Verified live on installed binaries: `OpenBagus-CLI.exe --diagnostics` (`exit=0`), `OpenBagus.exe` Desktop GUI + 3D Companion (`WHITE`, `model_loaded: true`) + clean `WM_CLOSE` (`exit=0`, `gui_focus.json` cleaned), and `OpenBagus-CLI.exe` interactive `/bagusmax` -> `/mode deep` -> `/voice test` -> `BBCA` -> `/mode fast` -> `/bagusmax close` -> `/exit` (`exit=0`, zero leaked processes; live human microphone speech evaluation remains pending user testing).
+
+---
+
+## V5.5 Voice-First 3D Experience, 32-Joint GPU Skinning, Expressive TTS & Anti-Hallucination ASR
+
+- **32-Joint GPU Skeletal Skinning, Gestures & Emotions (`openbagus/companion/model_loader.py`, `renderer.py`, `events.py`, `controller.py`, `companion_tool.py`):**
+  - Mapped all 32 skeleton joints (and all 126 rigid Armored plates with 0 unmapped) to GPU Linear Blend Skinning uniforms (`joint_matrices[32]`) at 60 FPS with zero per-frame VBO re-upload.
+  - Added smooth distributed shoulder/elbow/forearm deformation, expressive Baymax eye shaping (`blink`, `happy`, `angry`, `sad`, `surprised`), and Fresnel emotion rim glow for `wave` (sapa), `dance` (menari), `angry` (marah), `sad` (sedih), `cheer` (senang), `surprised` (kaget), `confused` (bingung), `shy` (malu), `bow` (hormat), `nod`, `shake`, and `spin`.
+  - Added native Win32 right-click context menu on the 3D window and scrubbed all user-visible `"Codex"` labels from the GUI and window title (`"Bagusmax 3D"`).
+- **ASR Anti-Hallucination (`openbagus/voice/asr_engine.py`, `asr_normalizer.py`):**
+  - Upgraded `faster-whisper` (`large-v3`) decoding (`beam_size=5`, `best_of=5`, `temperature=(0.0, 0.2, 0.4)`, `vad_filter=True`, `repetition_penalty=1.18`, `no_repeat_ngram_size=3`, `compression_ratio_threshold=2.2`, `hallucination_silence_threshold=0.8`), added silence trimming, repetition-loop sanitization (`"hai hai hai..."`), and Indonesian wake-word phonetic cleanup (`"ob-toba" -> "Bagusmax"`).
+- **Expressive TTS Intonation (`openbagus/voice/tts_engine.py`, `voice_processor.py`, `packaging/windows/OpenBagus.spec`):**
+  - Added emotion/punctuation-aware neural synthesis (`edge-tts` `id-ID-ArdiNeural` / `en-US-AndrewNeural`) decoded 100% in RAM via `PyAV` (`zero disk writes`), with automatic instant fallback to offline expressive Piper prosody (`length_scale`/`noise_scale` + NumPy pitch contour).
+- **Voice-First 3D-Only Launch, On-Demand Chat/Chart & Truthful Market Data (`openbagus/bootstrap.py`, `openbagus/gui/app.py`, `openbagus/gui/tray.py`, `openbagus/ai/harness/orchestrator.py`, `openbagus/voice/turn_controller.py`):**
+  - Launches **ONLY** the 3D Bagusmax companion + hands-free Live Voice (chat window starts hidden, `[X]` hides instead of exiting, native Win32 system tray icon added with 64-bit `ctypes` `argtypes`).
+  - Added voice intents for gestures/emotions, opening/hiding chat, standalone interactive candlestick chart popup (opening only the chart window without chat), and quitting cleanly.
+  - Updated startup probes to report truthful dual market status: `LIVE (Binance)` for crypto and `Delay ~15m (Yahoo IDX)` for equities.
+- **Verification & Build:**
+  - `14/14` regression suites passed under `-X faulthandler` (including new `tests/test_bagusmax_v5_5_experience.py`, 11/11), GPU OpenGL animation renders visually verified for both White & Armored, rebuilt `OpenBagus-Setup.exe` (`1,757,047,845` bytes, SHA-256 `00f9f65cbf0224461b5504fe4c9bea6884946cd98330578eb3156925453a589b`), silently installed into `_installed\OpenBagus` preserving `openbagus.json` & `models/`, verified live (`gui_runtime.log` clean, chat window hidden, `Bagusmax 3D` visible, IPC gestures/emotions OK, CLI `--diagnostics` & `/voice test` exit `0`), and temporary `dist/`, `build/`, and installer `.exe` cleaned to keep Disk E lean.

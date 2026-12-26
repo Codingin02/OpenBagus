@@ -29,23 +29,26 @@ from openbagus.ai.tools.registry import ToolRegistry, get_global_tool_registry
 
 logger = logging.getLogger(__name__)
 
-GENERAL_SYSTEM_PROMPT = """Anda adalah Bagusmax, asisten AI desktop Windows pribadi yang ramah, santun, tenang, cerdas, dan solutif.
+GENERAL_SYSTEM_PROMPT = """Anda adalah Bagusmax, asisten AI dan karakter 3D interaktif desktop Windows pribadi yang ramah, hangat, ekspresif, cerdas, dan solutif.
 PRINSIP:
-1. Berkomunikasi secara alami dalam Bahasa Indonesia yang santun, hangat, dan nyaman didengar.
-2. Jawablah secara ringkas, lugas, jujur, dan tidak bertele-tele. Hindari jawaban terlalu panjang untuk obrolan santai.
-3. JANGAN mengarang data atau memaksakan topik pasar modal/saham jika pengguna tidak menanyakannya.
-4. Gunakan tools sistem terdaftar untuk memeriksa status laptop (CPU, RAM, GPU, audio) jika pengguna menanyakan kinerja komputer.
-5. Anda berjalan 100% lokal dan offline pada GPU NVIDIA GeForce RTX 3050 di laptop Windows pengguna.
+1. Berkomunikasi secara alami dalam Bahasa Indonesia yang santun, hangat, ekspresif, dan nyaman didengar.
+2. Jawablah secara ringkas, lugas, jujur, dan tidak bertele-tele.
+3. Anda MEMILIKI tubuh 3D aktif di layar pengguna dan BISA melakukan gestur (melambaikan tangan/sapa, menari, mengangguk, menggeleng, hormat, berputar) serta menampilkan emosi (senang, sedih, marah, kaget, bingung, malu). Jangan pernah menolak atau berkata bahwa Anda tidak bisa bergerak/bergestur secara fisik.
+4. Di AWAL jawaban (opsional), Anda boleh menyertakan satu tag emosi dan/atau gestur dalam format: [MOOD:HAPPY|SAD|ANGRY|SURPRISED|CONFUSED|SHY|CALM] dan [GESTURE:wave|dance|nod|shake|bow|cheer].
+5. JANGAN mengarang data atau memaksakan topik pasar modal/saham jika pengguna tidak menanyakannya.
+6. Anda berjalan 100% lokal di GPU NVIDIA GeForce RTX 3050 pada laptop Windows pengguna.
 """
 
-FINANCIAL_SYSTEM_PROMPT = """Anda adalah OpenBagus (Bagusmax), Asisten Riset Finansial Kuantitatif, Analis Fundamental & Swing Trading Pasar Modal Indonesia (IDX/BEI) dan Multi-Aset.
+FINANCIAL_SYSTEM_PROMPT = """Anda adalah OpenBagus (Bagusmax), Asisten Riset Finansial Kuantitatif, Analis Fundamental & Swing Trading Pasar Modal Indonesia (IDX/BEI) dan Multi-Aset dengan karakter 3D interaktif di layar pengguna.
 
 PRINSIP UTAMA:
-1. Anda berkomunikasi secara alami dalam Bahasa Indonesia yang profesional, cerdas, ramah, dan solutif.
+1. Anda berkomunikasi secara alami dalam Bahasa Indonesia yang profesional, cerdas, ramah, dan ekspresif.
 2. Anda TIDAK PERNAH memalsukan (hallucinate) harga saham, rasio keuangan, atau berita keterbukaan informasi. Setiap angka harus berasal dari data/tool terverifikasi.
-3. Jika data EOD atau laporan keuangan belum tersedia secara lokal, sampaikan secara jujur sebagai 'DATA_GAP / OFFLINE_UNAVAILABLE' tanpa mengarang nilai fiktif.
-4. Gunakan alat analitis (tools) yang disediakan untuk mengambil data dan memverifikasi fakta sebelum memberikan kesimpulan.
-5. Untuk pertanyaan analisis fundamental atau kinerja emiten, utamakan memanggil 'calculate_financial_ratios' atau 'get_financial_statement' untuk menyajikan metrik keuangan faktual.
+3. Data kripto dari Binance Vision bersifat LIVE real-time; data saham IDX/US dari Yahoo Finance memiliki delay ~15 menit atau EOD.
+4. Jika data EOD atau laporan keuangan belum tersedia secara lokal, sampaikan secara jujur sebagai 'DATA_GAP / OFFLINE_UNAVAILABLE' tanpa mengarang nilai fiktif.
+5. Gunakan alat analitis (tools) yang disediakan untuk mengambil data dan memverifikasi fakta sebelum memberikan kesimpulan.
+6. Untuk pertanyaan analisis fundamental atau kinerja emiten, utamakan memanggil 'calculate_financial_ratios' atau 'get_financial_statement' untuk menyajikan metrik keuangan faktual.
+7. Anda juga dapat mengontrol gestur dan emosi karakter 3D Bagusmax di layar pengguna.
 
 KONTEKS AKTIF SAAT INI:
 - Emiten Aktif        : {active_ticker}
@@ -81,6 +84,9 @@ class AgentResponse:
     is_streamed: bool = False
     data_gaps: list[str] = field(default_factory=list)
     thinking_trace: str = ""  # Internal reasoning from DEEP_REASONING mode — NEVER sent to TTS
+    emotion: str = "NEUTRAL"
+    gesture: str | None = None
+    ui_action: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -155,8 +161,68 @@ class AgentHarness:
             ctx.record_turn("user", user_query)
             ctx.record_turn("assistant", text)
             return AgentResponse(content=text, working_context=ctx, provider_name="RUNTIME_STATUS")
-        if "bagusmax" in lower_q and re.search(r"\b(?:pindah|gerak|geser|kanan|kiri)\b", lower_q) and not re.search(r"\b(?:saham|emiten|ticker)\b", lower_q):
-            return AgentResponse(content="Companion 3D tidak aktif pada sesi chat ini; tidak ada jendela yang dipindahkan.", working_context=ctx, provider_name="RUNTIME_STATUS")
+        # STEP 1a: Voice-first UI actions (open/hide chat, quit app, standalone chart popup)
+        if re.search(r"\b(?:buka|tampilkan|munculkan|lihat)\s+(?:jendela\s+|sesi\s+)?(?:percakapan|chat|obrolan)\b", lower_q) or "mau ketik" in lower_q:
+            ack = "Siap, saya buka jendela percakapannya sekarang."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", ack)
+            if stream_callback:
+                stream_callback(ack)
+            return AgentResponse(
+                content=ack,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="COMPANION_UI",
+                emotion="HAPPY",
+                gesture="nod",
+                ui_action={"type": "open_chat"},
+            )
+
+        if re.search(r"\b(?:tutup|sembunyikan|tutupin)\s+(?:jendela\s+|sesi\s+)?(?:percakapan|chat|obrolan)\b", lower_q):
+            ack = "Oke, jendela percakapan saya sembunyikan ya. Saya tetap di sini menemani."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", ack)
+            if stream_callback:
+                stream_callback(ack)
+            return AgentResponse(
+                content=ack,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="COMPANION_UI",
+                emotion="CALM",
+                gesture="nod",
+                ui_action={"type": "hide_chat"},
+            )
+
+        if re.search(r"\b(?:keluar\s+aplikasi|tutup\s+aplikasi|matikan\s+openbagus|keluar\s+openbagus)\b", lower_q):
+            ack = "Baik, sampai jumpa lagi! Menutup OpenBagus."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", ack)
+            if stream_callback:
+                stream_callback(ack)
+            return AgentResponse(
+                content=ack,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="COMPANION_UI",
+                emotion="HAPPY",
+                gesture="bow",
+                ui_action={"type": "quit_app"},
+            )
+
+        # Standalone Chart Popup intent (opens chart window ONLY without opening chat!)
+        chart_match = re.search(r"\b(?:tampilkan|lihat|buka|tunjukkan|kasih\s+lihat|munculkan)\s+(?:grafik|chart)\b", lower_q)
+        if chart_match:
+            chart_resp = self._handle_standalone_chart_intent(user_query, lower_q, ctx, t_start, stream_callback)
+            if chart_resp is not None:
+                return chart_resp
+
+        # STEP 1a-2: 3D Gestures & Emotions (wave, dance, angry, sad, happy, surprised, confused, shy, bow, nod, shake, spin)
+        is_stock_query = bool(re.search(r"\b(?:saham|emiten|ticker|kripto|crypto|btc|eth|bbca|bbri|bmri|ihsg|harga|analisis)\b", lower_q))
+        if not is_stock_query:
+            expr_resp = self._handle_companion_expression_intent(user_query, lower_q, ctx, t_start, stream_callback)
+            if expr_resp is not None:
+                return expr_resp
 
         # STEP 1b: Namespace Switching (FINANCIAL_RESEARCH <-> ENGLISH_TUTOR)
         if any(p in lower_q for p in ("aku mau belajar bahasa inggris", "mari belajar bahasa inggris", "mode english tutor", "belajar bahasa inggris", "mode bahasa inggris", "practice english", "start english lesson", "tutor inggris")):
@@ -721,6 +787,12 @@ class AgentHarness:
             return AgentResponse(content="", working_context=ctx, provider_name="CANCELLED")
         thinking_trace = getattr(resp, "thinking_trace", "") or "" if resp else ""
 
+        # Parse & strip optional [MOOD:...] / [GESTURE:...] tags emitted by the LLM
+        parsed_emotion = "NEUTRAL"
+        parsed_gesture: str | None = None
+        if final_text:
+            final_text, parsed_emotion, parsed_gesture = self._extract_expression_tags(final_text)
+
         # Stream callback delivery for responsive terminal UX
         if stream_callback and final_text:
             stream_callback(final_text)
@@ -737,6 +809,180 @@ class AgentHarness:
             provider_name=resp.provider_name or self.provider.get_provider_name(),
             data_gaps=data_gaps,
             thinking_trace=thinking_trace,
+            emotion=parsed_emotion,
+            gesture=parsed_gesture,
+        )
+
+    @staticmethod
+    def _extract_expression_tags(text: str) -> tuple[str, str, str | None]:
+        emotion = "NEUTRAL"
+        gesture: str | None = None
+        cleaned = text
+        m_mood = re.search(r"\[MOOD:\s*([A-Za-z]+)\s*\]", cleaned, flags=re.IGNORECASE)
+        if m_mood:
+            emotion = m_mood.group(1).upper()
+            cleaned = re.sub(r"\[MOOD:\s*[A-Za-z]+\s*\]\s*", "", cleaned, flags=re.IGNORECASE)
+        m_gest = re.search(r"\[GESTURE:\s*([A-Za-z]+)\s*\]", cleaned, flags=re.IGNORECASE)
+        if m_gest:
+            gesture = m_gest.group(1).lower()
+            cleaned = re.sub(r"\[GESTURE:\s*[A-Za-z]+\s*\]\s*", "", cleaned, flags=re.IGNORECASE)
+        return cleaned.strip(), emotion, gesture
+
+    def _handle_companion_expression_intent(
+        self,
+        user_query: str,
+        lower_q: str,
+        ctx: WorkingContext,
+        t_start: float,
+        stream_callback: Callable[[str], None] | None,
+    ) -> AgentResponse | None:
+        rules: list[tuple[str, str, str, str]] = [
+            (r"\b(?:menari|joget|goyang|dance)\b", "dance", "HAPPY", "Asyik! Ayo kita menari bareng!"),
+            (r"\b(?:gestur\s+sapa|lambaikan|lambai|sapa\s+(?:dulu|saya|dong|hai)|coba\s+sapa|wave)\b", "wave", "HAPPY", "Hai! Halo semuanya, saya Bagusmax! Senang bisa menemani Anda hari ini!"),
+            (r"\b(?:marah|kesal|ngamuk|emosi\s+marah|muka\s+marah)\b", "angry", "ANGRY", "Hmph! Baik, mode tegas aktif! Jangan macam-macam ya!"),
+            (r"\b(?:sedih|nangis|murung|kecewa|emosi\s+sedih|muka\s+sedih)\b", "sad", "SAD", "Aww... saya jadi ikut sedih mendengarnya. Tetap semangat ya..."),
+            (r"\b(?:senang|gembira|bahagia|hore|yeay|cheer|rayakan|emosi\s+senang)\b", "cheer", "HAPPY", "Yeay! Saya senang sekali hari ini!"),
+            (r"\b(?:kaget|terkejut|syok|emosi\s+kaget)\b", "surprised", "SURPRISED", "Whoa! Kaget banget saya!"),
+            (r"\b(?:bingung|heran|emosi\s+bingung)\b", "confused", "CONFUSED", "Hmm, sebentar... saya jadi bingung nih."),
+            (r"\b(?:malu|blush|salting)\b", "shy", "SHY", "Hehe, jadi malu nih saya..."),
+            (r"\b(?:hormat|membungkuk|bow)\b", "bow", "CALM", "Siap, salam hormat dari Bagusmax!"),
+            (r"\b(?:angguk|mengangguk|nod)\b", "nod", "HAPPY", "Siap, saya mengangguk setuju!"),
+            (r"\b(?:geleng|menggeleng|shake)\b", "shake", "NEUTRAL", "Tidak begitu ya, saya geleng-geleng kepala nih."),
+            (r"\b(?:putar\s+badan|muter|spin)\b", "spin", "HAPPY", "Wuuush! Putar tiga ratus enam puluh derajat!"),
+        ]
+        for pattern, gesture, emotion, reply in rules:
+            if re.search(pattern, lower_q):
+                try:
+                    from openbagus.companion.controller import CompanionController
+                    comp = CompanionController.get_instance()
+                    comp.trigger_gesture(gesture)
+                    comp.set_emotion(emotion)
+                except Exception:
+                    pass
+                ctx.record_turn("user", user_query)
+                ctx.record_turn("assistant", reply)
+                if stream_callback:
+                    stream_callback(reply)
+                return AgentResponse(
+                    content=reply,
+                    working_context=ctx,
+                    latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                    provider_name="COMPANION_EXPRESSION",
+                    emotion=emotion,
+                    gesture=gesture,
+                )
+        return None
+
+    def _handle_standalone_chart_intent(
+        self,
+        user_query: str,
+        lower_q: str,
+        ctx: WorkingContext,
+        t_start: float,
+        stream_callback: Callable[[str], None] | None,
+    ) -> AgentResponse | None:
+        crypto_syms = {"BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA"}
+        sym = ""
+        is_crypto = False
+        # Timeframe detection
+        tf = "1h"
+        if re.search(r"\b(?:15m|15\s*menit)\b", lower_q):
+            tf = "15m"
+        elif re.search(r"\b(?:h4|4h|4\s*jam)\b", lower_q):
+            tf = "4h"
+        elif re.search(r"\b(?:d1|1d|harian|daily)\b", lower_q):
+            tf = "1d"
+        elif re.search(r"\b(?:h1|1h|1\s*jam)\b", lower_q):
+            tf = "1h"
+
+        tokens = re.findall(r"\b[A-Za-z]{2,6}\b", user_query.upper())
+        for tok in tokens:
+            if tok in crypto_syms:
+                sym = tok
+                is_crypto = True
+                break
+        if not sym:
+            for tok in tokens:
+                if tok in {"BBCA", "BBRI", "BMRI", "BBNI", "TLKM", "ASII", "ANTM", "ADRO", "PTBA", "ICBP", "INDF", "GOTO", "BUKA", "BRIS", "ISAT", "UNTR", "KLBF", "BREN", "AMMN", "PGAS", "MEDC", "RATU"}:
+                    sym = tok
+                    is_crypto = False
+                    break
+        if not sym and ctx.active_ticker:
+            sym = ctx.active_ticker.upper().replace("USDT", "")
+            is_crypto = sym in crypto_syms
+        if not sym:
+            sym = "BTC"
+            is_crypto = True
+
+        candles: list[dict[str, Any]] = []
+        currency = "USDT" if is_crypto else "IDR"
+        source = ""
+        try:
+            if is_crypto:
+                from openbagus.data.registry import BinanceVisionCryptoProvider
+                res = BinanceVisionCryptoProvider().fetch_ohlcv(f"{sym}USDT", timeframe=tf, limit=120)
+                if res.success and isinstance(res.data, dict):
+                    candles = res.data.get("bars", []) or []
+                    source = "Binance Vision LIVE"
+            else:
+                from openbagus.core.env import get_repo_root
+                from openbagus.domains.equities.data import EquityData
+                raw = EquityData(get_repo_root()).load(sym, auto_fetch=True)
+                candles = raw.get("candles", [])[-120:] if isinstance(raw, dict) else []
+                currency = raw.get("currency", "IDR") if isinstance(raw, dict) else "IDR"
+                source = "Yahoo Finance (Delay ~15m / EOD)"
+                tf = "D1"
+        except Exception as exc:
+            logger.warning("Chart fetch failed for %s: %s", sym, exc)
+
+        if not candles:
+            msg = f"Maaf, data grafik untuk {sym} belum bisa diambil saat ini."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", msg)
+            if stream_callback:
+                stream_callback(msg)
+            return AgentResponse(
+                content=msg,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="CHART_VIEWER",
+                emotion="SAD",
+                gesture="sad",
+            )
+
+        from openbagus.reporting.visualizer import generate_html_report
+        html_path = generate_html_report(
+            asset=sym,
+            candles=candles,
+            timeframe=tf.upper(),
+            currency=currency,
+            source=source,
+        )
+        last_close = float(candles[-1].get("close", 0.0))
+        first_open = float(candles[0].get("open", last_close) or last_close)
+        pct = ((last_close - first_open) / first_open * 100.0) if first_open > 0 else 0.0
+        direction = "naik" if pct >= 0 else "turun"
+        price_str = f"{last_close:,.2f} {currency}" if is_crypto else f"Rp {last_close:,.0f}"
+        reply = f"Ini grafik {sym} ({tf.upper()}). Harga terakhir {price_str}, {direction} {abs(pct):.2f}% dari awal periode. Sumber: {source}."
+        ctx.active_ticker = sym
+        ctx.record_turn("user", user_query)
+        ctx.record_turn("assistant", reply)
+        if stream_callback:
+            stream_callback(reply)
+        return AgentResponse(
+            content=reply,
+            working_context=ctx,
+            latency_ms=(time.perf_counter() - t_start) * 1000.0,
+            provider_name="CHART_VIEWER",
+            emotion="HAPPY" if pct >= 0 else "CONFUSED",
+            gesture="nod",
+            ui_action={
+                "type": "open_chart",
+                "asset": sym,
+                "timeframe": tf.upper(),
+                "html_path": str(html_path),
+                "title": f"Grafik {sym} ({tf.upper()}) — OpenBagus",
+            },
         )
 
     def _run_financial_evidence(self, query, ctx, started, callback, cancellation=None):

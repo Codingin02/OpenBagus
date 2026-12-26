@@ -170,8 +170,17 @@ def main() -> int:
                 raise RuntimeError("llama-server lokal belum menghasilkan respons inferensi yang valid.")
 
             host = f"http://127.0.0.1:{_ManagedLlamaServer._port}" if _ManagedLlamaServer._port else None
-            from openbagus.data.registry import YahooFinanceEquitiesProvider
-            healthy, detail = YahooFinanceEquitiesProvider().health_check()
+            from openbagus.data.registry import BinanceVisionCryptoProvider, YahooFinanceEquitiesProvider
+            binance_ok, binance_detail = BinanceVisionCryptoProvider().health_check()
+            yahoo_ok, yahoo_detail = YahooFinanceEquitiesProvider().health_check()
+            if binance_ok and yahoo_ok:
+                fin_label = "LIVE (Kripto) • Delay ~15m (Saham)"
+            elif binance_ok:
+                fin_label = "LIVE (Kripto)"
+            elif yahoo_ok:
+                fin_label = "DELAYED"
+            else:
+                fin_label = "OFFLINE"
             from openbagus.voice.audio_devices import AudioDeviceManager
             mic_st = AudioDeviceManager.get_microphone_status()[0]
             spk_st = "READY" if AudioDeviceManager.get_default_output_device() else "UNAVAILABLE"
@@ -180,11 +189,13 @@ def main() -> int:
                 "model": Path(probe.model or model_file.name).name,
                 "host": host,
                 "load_probe_seconds": round(time.monotonic() - started, 3),
-                "financial_data": "DELAYED" if healthy else "OFFLINE",
-                "data_provider_detail": detail,
+                "crypto_data": "LIVE (Binance)" if binance_ok else "OFFLINE",
+                "equities_data": "Delay ~15m (Yahoo IDX)" if yahoo_ok else "OFFLINE",
+                "financial_data": fin_label,
+                "data_provider_detail": f"Binance: {binance_detail} | Yahoo: {yahoo_detail}",
                 "microphone": mic_st,
                 "speaker": spk_st,
-                "state": "READY" if healthy else "DEGRADED_READY",
+                "state": "READY" if (binance_ok or yahoo_ok) else "DEGRADED_READY",
                 "warmup_done": True,
             }
             report.update(updates)
@@ -218,6 +229,8 @@ def main() -> int:
                 warmup_callback=_bg_warmup,
                 user_dir=user_dir,
                 auto_launch_companion=True,
+                start_hidden=True,
+                auto_start_live=True,
             )
 
         _run_warmup_and_checks()
