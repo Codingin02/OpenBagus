@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,8 @@ class CompanionController:
     def __init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
         self._sock: socket.socket | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._lifecycle_lock = threading.RLock()
         self._last_state: str = "IDLE"
         self._amplitude: float = 0.0
         self._current_mode: str = "FAST"
@@ -46,6 +48,7 @@ class CompanionController:
         self._active_turn_id: str = ""
         self._port: int = IPC_PORT
         self._job_handle: Any = None
+        self._launch_token: str = ""
 
     @classmethod
     def get_instance(cls) -> CompanionController:
@@ -59,64 +62,71 @@ class CompanionController:
 
     def show(self) -> bool:
         """Launch the companion window if not running, or show if hidden."""
-        if self._is_running():
-            ok = self._send_event("companion.show", {})
-            self._send_event("companion.set_mode", {"mode": self._current_mode, "form": self._character_form})
+        with self._lifecycle_lock:
+            if self._is_running():
+                ok = self._send_event("companion.show", {})
+                self._send_event("companion.set_mode", {"mode": self._current_mode, "form": self._character_form})
+                return ok
+            if self._connect():
+                ok = self._send_event("companion.show", {})
+                self._send_event("companion.set_mode", {"mode": self._current_mode, "form": self._character_form})
+                return ok
+            ok = self._launch()
+            if ok:
+                self._send_event("companion.set_mode", {"mode": self._current_mode, "form": self._character_form})
             return ok
-        if self._connect():
-            ok = self._send_event("companion.show", {})
-            self._send_event("companion.set_mode", {"mode": self._current_mode, "form": self._character_form})
-            return ok
-        ok = self._launch()
-        if ok:
-            self._send_event("companion.set_mode", {"mode": self._current_mode, "form": self._character_form})
-        return ok
 
     def hide(self) -> bool:
         """Hide the companion window without closing the process."""
-        return self._send_event("companion.hide", {})
+        with self._lifecycle_lock:
+            return self._send_event("companion.hide", {})
 
     def close(self) -> bool:
         """Close the companion window and terminate the process."""
-        if self._is_running():
-            self._send_event("companion.shutdown", {})
-            time.sleep(0.3)
-            if self._process and self._process.poll() is None:
-                try:
-                    self._process.terminate()
-                    self._process.wait(timeout=1.0)
-                except Exception:
+        with self._lifecycle_lock:
+            if self._is_running():
+                self._send_event("companion.shutdown", {})
+                time.sleep(0.3)
+                if self._process and self._process.poll() is None:
                     try:
-                        self._process.kill()
+                        self._process.terminate()
+                        self._process.wait(timeout=1.0)
                     except Exception:
-                        pass
-            self._process = None
-        self._close_job_handle()
-        self._close_socket()
-        logger.info("SHOW OPENBAGUS companion closed")
-        return True
+                        try:
+                            self._process.kill()
+                        except Exception:
+                            pass
+                self._process = None
+            self._launch_token = ""
+            self._close_job_handle()
+            self._close_socket()
+            logger.info("SHOW OPENBAGUS companion closed")
+            return True
 
     def reset(self) -> bool:
         """Close and relaunch the companion."""
-        self.close()
-        time.sleep(0.5)
-        return self._launch()
+        with self._lifecycle_lock:
+            self.close()
+            time.sleep(0.5)
+            return self._launch()
 
     def set_mode(self, mode: str) -> bool:
         """Set reasoning mode and synchronize BAGUSMAX form (FAST -> WHITE, DEEP_REASONING -> ARMORED)."""
-        clean = mode.strip().upper()
-        self._current_mode = clean
-        self._character_form = "ARMORED" if clean in ("DEEP", "DEEP_REASONING", "REASONING") else "WHITE"
-        return self._send_event("companion.set_mode", {"mode": clean, "form": self._character_form})
+        with self._lifecycle_lock:
+            clean = mode.strip().upper()
+            self._current_mode = clean
+            self._character_form = "ARMORED" if clean in ("DEEP", "DEEP_REASONING", "REASONING") else "WHITE"
+            return self._send_event("companion.set_mode", {"mode": clean, "form": self._character_form})
 
     def set_form(self, form: str) -> bool:
         """Set BAGUSMAX 3D character form directly ('WHITE' or 'ARMORED')."""
-        clean = form.strip().upper()
-        if clean in ("ARMORED", "RED", "DEEP", "DEEP_REASONING"):
-            self._character_form = "ARMORED"
-        else:
-            self._character_form = "WHITE"
-        return self._send_event("companion.set_form", {"form": self._character_form})
+        with self._lifecycle_lock:
+            clean = form.strip().upper()
+            if clean in ("ARMORED", "RED", "DEEP", "DEEP_REASONING"):
+                self._character_form = "ARMORED"
+            else:
+                self._character_form = "WHITE"
+            return self._send_event("companion.set_form", {"form": self._character_form})
 
     def get_form(self) -> str:
         """Return the current BAGUSMAX character form ('WHITE' or 'ARMORED')."""
@@ -460,6 +470,9 @@ class CompanionController:
 
         try:
             self._close_socket()
+            self._launch_token = uuid.uuid4().hex
+            launch_env = os.environ.copy()
+            launch_env["OPENBAGUS_COMPANION_TOKEN"] = self._launch_token
             cflags = subprocess.CREATE_NO_WINDOW if (os.name == "nt" and frozen) else 0
             with open(log_file_path, "a", encoding="utf-8") as lf:
                 lf.write(f"\n--- Companion launch at {time.strftime('%Y-%m-%d %H:%M:%S')} (port {self._port}) ---\n")
@@ -468,6 +481,7 @@ class CompanionController:
                     stdout=lf,
                     stderr=subprocess.STDOUT,
                     cwd=launch_cwd,
+                    env=launch_env,
                     creationflags=cflags,
                 )
             self._assign_job_object(self._process)
@@ -487,6 +501,7 @@ class CompanionController:
                         pass
                     logger.error("Companion process died immediately (code %d): %s", exit_code, err_hint)
                     self._process = None
+                    self._launch_token = ""
                     self._close_job_handle()
                     return False
 
@@ -506,6 +521,7 @@ class CompanionController:
                 except Exception:
                     pass
             self._process = None
+            self._launch_token = ""
             self._close_job_handle()
             self._close_socket()
             return False
@@ -560,14 +576,30 @@ class CompanionController:
                 ok = resp.get("status") == "ok" and resp.get("app") == "openbagus_companion"
                 if ok:
                     resp_pid = resp.get("pid")
-                    if self._process is not None and resp_pid is not None and resp_pid != self._process.pid:
+                    resp_ppid = resp.get("ppid")
+                    resp_token = resp.get("token")
+                    if self._launch_token and resp_token and resp_token != self._launch_token:
                         logger.warning(
-                            "Port %d has companion PID %s, but we spawned PID %s; rejecting unowned process",
+                            "Port %d has companion token mismatch (PID %s); rejecting unrelated process",
                             self._port,
                             resp_pid,
-                            self._process.pid,
                         )
                         return False
+                    if self._process is not None and resp_pid is not None:
+                        owned = (
+                            (resp_pid == self._process.pid)
+                            or (resp_ppid is not None and resp_ppid == self._process.pid)
+                            or (bool(self._launch_token) and resp_token == self._launch_token)
+                        )
+                        if not owned:
+                            logger.warning(
+                                "Port %d has companion PID %s (ppid %s), but we spawned PID %s; rejecting unowned process",
+                                self._port,
+                                resp_pid,
+                                resp_ppid,
+                                self._process.pid,
+                            )
+                            return False
                     readiness = resp.get("readiness")
                     if readiness is not None and not readiness.get("is_fully_ready", True):
                         logger.debug("Companion PID %s not yet fully ready: %s", resp_pid, readiness)
@@ -579,32 +611,44 @@ class CompanionController:
 
     def _connect(self) -> bool:
         """Attempt to connect IPC socket to companion, validating handshake to avoid attaching to unrelated processes."""
-        self._close_socket()
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(0.5)
-            s.connect((IPC_HOST, self._port))
-            self._sock = s
-            if not self._verify_handshake():
-                logger.warning("Process on port %d failed companion handshake; rejecting connection", self._port)
-                self._close_socket()
+        with self._lock:
+            self._close_socket()
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(0.5)
+                s.connect((IPC_HOST, self._port))
+                self._sock = s
+                if not self._verify_handshake():
+                    logger.warning("Process on port %d failed companion handshake; rejecting connection", self._port)
+                    self._close_socket()
+                    return False
+                return True
+            except (ConnectionRefusedError, TimeoutError, OSError):
+                self._sock = None
                 return False
-            return True
-        except (ConnectionRefusedError, TimeoutError, OSError):
-            self._sock = None
-            return False
 
     def _close_socket(self) -> None:
-        if self._sock:
-            try:
-                self._sock.shutdown(socket.SHUT_RDWR)
-            except Exception:
-                pass
-            try:
-                self._sock.close()
-            except Exception:
-                pass
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            sock = self._sock
             self._sock = None
+            if sock:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            return
+        with lock:
+            if self._sock:
+                try:
+                    self._sock.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                try:
+                    self._sock.close()
+                except Exception:
+                    pass
+                self._sock = None
 
     def __del__(self) -> None:
         self._close_socket()

@@ -233,8 +233,50 @@ class AudioCaptureStream:
             "current_level_db": round(self._current_level_db, 2),
         }
 
+    def _build_capture_candidates(self, primary_id: int | None, primary_dev: dict[str, Any]) -> list[tuple[int | None, int, int]]:
+        """Build ordered capture attempts: primary (2ch/1ch) -> WASAPI -> DirectSound -> MME."""
+        candidates: list[tuple[int | None, int, int]] = []
+        seen: set[tuple[int | None, int, int]] = set()
+
+        def _add(did: int | None, sr: int, ch: int) -> None:
+            if sr <= 0 or ch <= 0:
+                return
+            key = (did, sr, ch)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(key)
+
+        prim_sr = int(round(float(primary_dev.get("default_samplerate", 44100) or 44100)))
+        prim_ch = min(2, max(1, int(primary_dev.get("max_input_channels", 1) or 1)))
+        _add(primary_id, prim_sr, prim_ch)
+        if prim_ch > 1:
+            _add(primary_id, prim_sr, 1)
+
+        # Fallback across matching host APIs (WASAPI -> DirectSound -> MME; avoid WDM-KS topology errors)
+        prim_name = str(primary_dev.get("name", "")).strip().lower()
+        name_prefix = prim_name[:18] if prim_name else ""
+        try:
+            all_inputs = AudioDeviceManager.list_input_devices()
+        except Exception:
+            all_inputs = []
+
+        for api_kw in ("wasapi", "directsound", "mme"):
+            # Matching microphone name first
+            for d in all_inputs:
+                if api_kw in d.hostapi.lower() and name_prefix and d.name.lower().startswith(name_prefix):
+                    dsr = int(round(float(d.default_samplerate or 44100)))
+                    _add(d.id, dsr, 1)
+                    _add(d.id, dsr, min(2, max(1, d.max_channels)))
+            # Any working device under that hostapi next (excluding loopback/stereo mix)
+            for d in all_inputs:
+                if api_kw in d.hostapi.lower() and "stereo mix" not in d.name.lower():
+                    dsr = int(round(float(d.default_samplerate or 44100)))
+                    _add(d.id, dsr, 1)
+
+        return candidates
+
     def start(self) -> bool:
-        """Starts real-time microphone stream with decoupled worker thread."""
+        """Starts real-time microphone stream with decoupled worker thread and Windows host-API fallback."""
         if not AudioDeviceManager.is_available():
             logger.error("Sounddevice not available for audio capture")
             return False
@@ -263,69 +305,74 @@ class AudioCaptureStream:
                 logger.error("No valid microphone input device found")
                 return False
 
-            self._device_sample_rate = int(dev.get("default_samplerate", 44100))
-            self._device_channels = min(2, max(1, int(dev.get("max_input_channels", 1))))
+            candidates = self._build_capture_candidates(self.device_id, dev)
 
-            # Buffer size matching ~32ms on native device
-            blocksize = int(self._device_sample_rate * CHUNK_DURATION_MS / 1000)
-
-            # Initialize streaming resampler for exact 512-sample continuous frame delivery
-            self._resampler = AudioStreamResampler(
-                self._device_sample_rate,
+        last_err: Exception | None = None
+        for cand_dev, cand_sr, cand_ch in candidates:
+            blocksize = max(128, int(cand_sr * CHUNK_DURATION_MS / 1000))
+            resampler = AudioStreamResampler(
+                cand_sr,
                 self.target_sample_rate,
                 TARGET_CHUNK_SAMPLES,
             )
+            with self._lock:
+                self._clear_buffers_unlocked()
+                self.device_id = cand_dev
+                self._device_sample_rate = cand_sr
+                self._device_channels = cand_ch
+                self._resampler = resampler
 
-            # Start background processing worker thread
-            self._stop_worker_event.clear()
-            self._worker_thread = threading.Thread(
-                target=self._processing_worker,
-                daemon=True,
-                name="AudioCaptureWorker",
-            )
-            self._worker_thread.start()
-
+            stream = None
             try:
                 stream = sd.InputStream(
-                    device=self.device_id,
-                    channels=self._device_channels,
-                    samplerate=self._device_sample_rate,
+                    device=cand_dev,
+                    channels=cand_ch,
+                    samplerate=cand_sr,
                     blocksize=blocksize,
                     dtype="float32",
                     callback=self._audio_callback,
                 )
-                self._stream = stream
-            except Exception as e:
-                logger.error("Failed to create microphone stream: %s", e)
-                self._stream = None
-                self._is_capturing = False
-                self._stop_worker_event.set()
-                if self._worker_thread and self._worker_thread.is_alive():
-                    self._worker_thread.join(timeout=0.5)
-                self._worker_thread = None
-                return False
+                stream.start()
+            except Exception as exc:
+                last_err = exc
+                logger.warning(
+                    "Capture attempt failed (device=%s, sr=%d, ch=%d): %s",
+                    cand_dev,
+                    cand_sr,
+                    cand_ch,
+                    exc,
+                )
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                continue
 
-        # Start stream outside self._lock to avoid deadlock with PortAudio callback thread
-        try:
-            stream.start()
             with self._lock:
+                self._stream = stream
                 self._is_capturing = True
-            logger.info("Microphone stream started on device %s (%d Hz)", self.device_id, self._device_sample_rate)
+                self._stop_worker_event.clear()
+                self._worker_thread = threading.Thread(
+                    target=self._processing_worker,
+                    daemon=True,
+                    name="AudioCaptureWorker",
+                )
+                self._worker_thread.start()
+
+            logger.info(
+                "Microphone stream started on device %s (%d Hz, %d ch)",
+                cand_dev,
+                cand_sr,
+                cand_ch,
+            )
             return True
-        except Exception as e:
-            logger.error("Failed to start microphone stream: %s", e)
-            with self._lock:
-                self._stream = None
-                self._is_capturing = False
-            self._stop_worker_event.set()
-            if self._worker_thread and self._worker_thread.is_alive():
-                self._worker_thread.join(timeout=0.5)
-            self._worker_thread = None
-            try:
-                stream.close()
-            except Exception:
-                pass
-            return False
+
+        logger.error("Failed to start microphone stream across all candidates: %s", last_err)
+        with self._lock:
+            self._stream = None
+            self._is_capturing = False
+        return False
 
     def stop(self) -> None:
         """Stops microphone stream safely."""

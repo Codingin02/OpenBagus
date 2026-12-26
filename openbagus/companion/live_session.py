@@ -269,7 +269,18 @@ class BagusmaxLiveSessionCoordinator:
             else:
                 ai_str = "NOT_STARTED"
 
-            is_listen = self.is_listening()
+            fully_ready = self.is_fully_ready()
+            is_listen = False
+            if fully_ready and not self.is_hidden() and vs is not None:
+                if not vs.controller.capture_stream.is_muted:
+                    is_listen = vs.controller.state in (
+                        VoiceState.LISTENING,
+                        VoiceState.SPEECH_DETECTED,
+                        VoiceState.ENDPOINTING,
+                        VoiceState.TRANSCRIBING,
+                        VoiceState.THINKING,
+                        VoiceState.SPEAKING,
+                    )
 
             # Determine overall state: FULLY_READY, DEGRADED, STOPPED, FAILED, or NOT_STARTED
             if self._last_error:
@@ -278,13 +289,13 @@ class BagusmaxLiveSessionCoordinator:
                 overall_state = "STOPPED"
             elif not self.has_active_components():
                 overall_state = "NOT_STARTED"
-            elif self.is_fully_ready():
+            elif fully_ready:
                 overall_state = "FULLY_READY"
             else:
                 overall_state = "DEGRADED"
 
             return SessionStatus(
-                running=self.is_running(),
+                running=fully_ready,
                 companion_active=comp_active,
                 character_form=char_form,
                 ai_mode=cur_mode,

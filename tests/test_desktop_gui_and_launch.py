@@ -20,6 +20,7 @@ from openbagus.companion.controller import CompanionController, IPC_HOST, IPC_PO
 from openbagus.gui.app import OpenBagusDesktopAPI, _start_focus_listener, send_focus_to_running_gui
 from openbagus.intelligence.local_language import get_llama_server_exe
 from openbagus.voice.asr_engine import _register_nvidia_dll_paths
+from openbagus.voice.audio_playback import AudioPlaybackManager
 
 
 class TestDesktopGUIAndLaunch(unittest.TestCase):
@@ -143,6 +144,147 @@ class TestDesktopGUIAndLaunch(unittest.TestCase):
                 self.assertIn(str(ct2_dir), new_path)
             finally:
                 os.environ["PATH"] = old_path
+
+    def test_persistent_audio_playback_rapid_multichunk_barge_in_no_heap_crash(self):
+        """Regression for 0xC0000374: multi-chunk enqueue + instant stop_playback cycles must reuse one stream safely."""
+        import numpy as np
+        import threading
+        import time
+
+        interrupted = []
+        pm = AudioPlaybackManager(on_interrupted=lambda: interrupted.append(True))
+        try:
+            for turn in range(6):
+                gen_id = pm.new_turn()
+                for c in range(5):
+                    chunk = (0.04 * np.sin(np.linspace(0, 8 * np.pi, 4410))).astype(np.float32)
+                    pm.enqueue(chunk, samplerate=22050, generation_id=gen_id)
+                time.sleep(0.03)
+                pm.stop_playback(interrupted=True)
+                self.assertFalse(pm.is_playing)
+                self.assertEqual(pm.queue_size, 0)
+            self.assertGreaterEqual(len(interrupted), 1)
+        finally:
+            pm.close()
+        self.assertIsNone(pm._stream)
+
+    def test_concurrent_companion_show_serializes_launch(self):
+        """Regression: concurrent CompanionController.show() callers must never spawn duplicate renderers."""
+        import threading
+        import time
+
+        ctrl = CompanionController()
+        launch_calls = 0
+        running_flag = [False]
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_proc.pid = 43210
+
+        def fake_launch():
+            nonlocal launch_calls
+            launch_calls += 1
+            time.sleep(0.05)
+            ctrl._process = mock_proc
+            running_flag[0] = True
+            return True
+
+        with patch.object(ctrl, "_is_running", side_effect=lambda: running_flag[0]), \
+             patch.object(ctrl, "_connect", return_value=False), \
+             patch.object(ctrl, "_launch", side_effect=fake_launch), \
+             patch.object(ctrl, "_send_event", return_value=True):
+            barrier = threading.Barrier(4)
+            results = []
+
+            def worker():
+                barrier.wait()
+                results.append(ctrl.show())
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=2.0)
+
+        self.assertEqual(results, [True, True, True, True])
+        self.assertEqual(launch_calls, 1)
+
+    def test_companion_handshake_accepts_venv_child_ppid_and_rejects_foreign_pid(self):
+        """Windows venvlauncher spawns grandchild python.exe; handshake must accept matching ppid/token."""
+        ctrl = CompanionController()
+        mock_proc = MagicMock()
+        mock_proc.pid = 2360
+        ctrl._process = mock_proc
+        ctrl._launch_token = "tok_expected"
+
+        # Accept child whose ppid matches venvlauncher PID + token
+        mock_sock = MagicMock()
+        mock_sock.recv.side_effect = [
+            json.dumps({
+                "status": "ok",
+                "app": "openbagus_companion",
+                "pid": 7308,
+                "ppid": 2360,
+                "token": "tok_expected",
+                "readiness": {"is_fully_ready": True},
+            }).encode("utf-8") + b"\n"
+        ]
+        ctrl._sock = mock_sock
+        self.assertTrue(ctrl._verify_handshake())
+
+        # Reject foreign process with mismatched pid/ppid and mismatched token
+        mock_sock2 = MagicMock()
+        mock_sock2.recv.side_effect = [
+            json.dumps({
+                "status": "ok",
+                "app": "openbagus_companion",
+                "pid": 9999,
+                "ppid": 1111,
+                "token": "tok_other",
+                "readiness": {"is_fully_ready": True},
+            }).encode("utf-8") + b"\n"
+        ]
+        ctrl._sock = mock_sock2
+        self.assertFalse(ctrl._verify_handshake())
+
+    def test_audio_capture_falls_back_when_primary_start_raises_host_error(self):
+        """Capture start must fall back cleanly to 1ch WASAPI / DirectSound if 2ch throws PaErrorCode -9999."""
+        from openbagus.voice.audio_capture import AudioCaptureStream
+
+        stream_obj = AudioCaptureStream(device_id=18)
+        calls = []
+
+        class FakeStream:
+            def __init__(self, ch, dev):
+                self.ch = ch
+                self.dev = dev
+                self.active = True
+
+            def start(self):
+                if self.ch == 2:
+                    raise RuntimeError("Error starting stream: Windows WDM-KS error -9999")
+
+            def stop(self):
+                self.active = False
+
+            def close(self):
+                self.active = False
+
+        def fake_input_stream(**kwargs):
+            calls.append((kwargs["device"], kwargs["samplerate"], kwargs["channels"]))
+            return FakeStream(kwargs["channels"], kwargs["device"])
+
+        fake_dev = {"name": "Microphone Array (Realtek(R) Audio)", "default_samplerate": 48000.0, "max_input_channels": 2}
+        with patch("openbagus.voice.audio_capture.AudioDeviceManager.is_available", return_value=True), \
+             patch("openbagus.voice.audio_capture.AudioDeviceManager.list_input_devices", return_value=[]), \
+             patch("openbagus.voice.audio_capture.sd.query_devices", return_value=fake_dev), \
+             patch("openbagus.voice.audio_capture.sd.InputStream", side_effect=fake_input_stream):
+            ok = stream_obj.start()
+            try:
+                self.assertTrue(ok)
+                self.assertEqual(calls, [(18, 48000, 2), (18, 48000, 1)])
+                self.assertEqual(stream_obj._device_channels, 1)
+            finally:
+                stream_obj.stop()
 
 
 if __name__ == "__main__":

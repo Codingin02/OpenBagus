@@ -4409,20 +4409,25 @@ class OpenBagusShell(cmd.Cmd):
             from openbagus.voice.tts_engine import LocalTTSEngine
             from openbagus.voice.audio_playback import AudioPlaybackManager
             import time
+            own_pm = self.voice_session is None
             tts = self.voice_session.controller.tts_engine if self.voice_session else LocalTTSEngine()
             pm = self.voice_session.controller.playback_manager if self.voice_session else AudioPlaybackManager()
-            test_phrase = "Halo, saya Bagusmax. Pemeriksaan audio mikrofon dan speaker sistem lokal berjalan normal. Ada yang bisa saya bantu?"
-            print(f"Menguji sintesis suara preset [{tts.preset}]...")
-            audio = tts.synthesize_sentence(test_phrase)
-            if audio is not None and len(audio) > 0:
-                print(f"Audio berhasil disintesis ({len(audio)} sampel, {len(audio)/tts.sample_rate:.2f} detik). Memutar audio...")
-                gen_id = pm.new_turn()
-                pm.enqueue(audio, samplerate=tts.sample_rate, generation_id=gen_id)
-                while pm.is_playing:
-                    time.sleep(0.05)
-                print("Pengujian audio selesai.\n")
-            else:
-                print("Gagal mensintesis audio pengujian.\n")
+            try:
+                test_phrase = "Halo, saya Bagusmax. Pemeriksaan audio mikrofon dan speaker sistem lokal berjalan normal. Ada yang bisa saya bantu?"
+                print(f"Menguji sintesis suara preset [{tts.preset}]...")
+                audio = tts.synthesize_sentence(test_phrase)
+                if audio is not None and len(audio) > 0:
+                    print(f"Audio berhasil disintesis ({len(audio)} sampel, {len(audio)/tts.sample_rate:.2f} detik). Memutar audio...")
+                    gen_id = pm.new_turn()
+                    pm.enqueue(audio, samplerate=tts.sample_rate, generation_id=gen_id)
+                    while pm.is_playing:
+                        time.sleep(0.05)
+                    print("Pengujian audio selesai.\n")
+                else:
+                    print("Gagal mensintesis audio pengujian.\n")
+            finally:
+                if own_pm and hasattr(pm, "close"):
+                    pm.close()
             return
 
         if subcmd in ("auto", "autostart"):

@@ -267,6 +267,14 @@ class VoiceTurnController:
         self.interruption.trigger_interruption(reason="SESSION_STOP")
         self.capture_stream.stop()
         self.playback_manager.stop_playback(interrupted=False)
+        if hasattr(self.playback_manager, "close"):
+            try:
+                self.playback_manager.close()
+            except Exception:
+                pass
+        loop_t = self._loop_thread
+        if loop_t is not None and loop_t.is_alive() and loop_t is not threading.current_thread():
+            loop_t.join(timeout=1.0)
         self.set_state(VoiceState.IDLE)
         if self._turn_worker and self._turn_worker.is_alive():
             self._turn_worker.join(timeout=0.5)
@@ -602,7 +610,7 @@ class VoiceTurnController:
         self,
         display_text: str,
         spoken_text: str,
-        metrics: VoiceTurnMetrics,
+        metrics: VoiceTurnMetrics | None,
         turn_id: str | None = None,
     ) -> None:
         """Synthesizes and progressively streams spoken audio to playback manager with generation tracking."""
@@ -615,19 +623,22 @@ class VoiceTurnController:
 
         for audio_chunk, tele in self.tts_engine.synthesize_stream(spoken_text, stop_event=cancellation):
             if cancellation.is_set() or self.playback_manager.current_generation_id != gen_id:
-                metrics.interrupted = True
+                if metrics is not None:
+                    metrics.interrupted = True
                 break
 
             if first_chunk:
-                metrics.tts_ttfa_ms = tele.get("time_to_first_audio_ms", (time.perf_counter() - t_tts_start) * 1000.0)
-                metrics.e2e_voice_latency_ms = metrics.asr_latency_ms + metrics.agent_total_latency_ms + metrics.tts_ttfa_ms
+                if metrics is not None:
+                    metrics.tts_ttfa_ms = tele.get("time_to_first_audio_ms", (time.perf_counter() - t_tts_start) * 1000.0)
+                    metrics.e2e_voice_latency_ms = metrics.asr_latency_ms + metrics.agent_total_latency_ms + metrics.tts_ttfa_ms
                 first_chunk = False
                 self.set_state(VoiceState.SPEAKING)
 
             self.playback_manager.enqueue(audio_chunk, samplerate=self.tts_engine.sample_rate, generation_id=gen_id)
 
-        metrics.tts_total_latency_ms = (time.perf_counter() - t_tts_start) * 1000.0
-        self.diagnostics.record_turn(metrics)
+        if metrics is not None:
+            metrics.tts_total_latency_ms = (time.perf_counter() - t_tts_start) * 1000.0
+            self.diagnostics.record_turn(metrics)
 
         # Wait until audio queue drains or interruption occurs
         while self.playback_manager.is_playing:

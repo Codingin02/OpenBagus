@@ -296,3 +296,21 @@ Running `_installed/OpenBagus/OpenBagus.exe --internal-companion-renderer --port
   - Size: `1,754,196,432 bytes`
   - SHA-256: `6cfd69ed6aed63b1433d05aeed706df4e2e2df18e0eaa2b350e90c6eef7359ac`
   - Verified live on installed `OpenBagus.exe` (Desktop GUI + Codex Armored 3D + `Qwen3-4B-Q4_K_M.gguf (Warm)` + clean `WM_CLOSE` exit `0`, zero `application.log` errors, zero stray processes, port `7432` freed).
+
+---
+
+## Live Voice Heap Corruption (`0xC0000374`) & Companion/Capture Recovery Update
+
+- **Root Causes Reproduced & Fixed:**
+  1. **PortAudio WASAPI Heap Corruption (`0xC0000374` in `openbagus/voice/audio_playback.py`):** Replaced global `sd.play()` / `sd.stop()` teardown across multi-chunk TTS responses and barge-in interruptions with one explicitly owned, persistent callback-driven `sd.OutputStream`, split lock hierarchy (`_stream_lock` -> `_buffer_lock`), immediate generation-ID + buffer drain abort without closing active OS streams until `close()`, and an `atexit` shutdown hook running before PortAudio termination (`0` `PortAudioError` on interpreter exit).
+  2. **Companion Lifecycle Race & Windows `.venv` Child PID Mismatch (`openbagus/companion/controller.py`, `openbagus/companion/renderer.py`):** Serialized `show()`, `hide()`, `close()`, `reset()`, `set_mode()`, and `set_form()` with `_lifecycle_lock` (`RLock`) to prevent concurrent background GUI initialization and `start_live_session()` from launching duplicate renderers on port `7432`; propagated `ppid` and per-launch `OPENBAGUS_COMPANION_TOKEN` in `companion.ping` so launcher-spawned Python processes pass ownership verification cleanly.
+  3. **Microphone Host-API Fallback (`openbagus/voice/audio_capture.py`):** Added ordered Windows capture fallback (`WASAPI 2ch` -> `WASAPI 1ch` -> `DirectSound` -> `MME`) when Realtek/USB Audio endpoints raise `Windows WDM-KS error -9999` on initial multi-channel `InputStream.start()`.
+  4. **Status Polling Contention & Turn Metrics Guard (`openbagus/gui/app.py`, `openbagus/companion/live_session.py`, `openbagus/voice/turn_controller.py`, `openbagus/cli.py`):** Eliminated redundant PortAudio device checks inside `status()`/`get_state()`, guarded `VoiceTurnMetrics` attribution against `None`, made GUI `_on_closing()` idempotent, and closed ephemeral playback managers after `/voice test` and `stop_voice_loop()`.
+- **Regression & Source Verification:**
+  - `181/181` tests passed across 13 suites (`tests/test_desktop_gui_and_launch.py` including 4 new regression tests, `test_audio_device_selection.py`, `test_audio_capture_realtime.py`, `test_barge_in_acceptance.py`, `test_voice_p0_acceptance.py`, `test_voice_runtime_v5.py`, `test_bagusmax_v5_4_1_live_correctness.py`, `test_bagusmax_v5_4_acceptance.py`, `test_codex_3d_runtime_stability.py`, `test_codex_glb_loader.py`, `test_local_ai_integration.py`, `test_local_language.py`, `test_conversational_recovery_regression.py`). Note: pre-existing legacy specs in `test_voice_conversation.py` (6 stale assertions on legacy `BAGUSMAX_CALM_ID`/`float16`) and `test_master_recovery_v2_regression.py` (2 pre-existing `A05`/`I02` assertions) remain outside this scope, while all playback/barge-in tests within them passed.
+  - Full live `.venv` GUI + 3D + Live Voice + `DEEP_REASONING` (`ARMORED`) + `BTCUSDT` query + multi-chunk TTS + mid-speech barge-in + `FAST` (`WHITE`) switch reproduction completed cleanly (`REPRO_EXIT_CODE=0`, `BARGE_IN_OK`, `POST_BARGEIN_SPEAK_OK`).
+- **Rebuilt Installer (`E:\Projects\Tools Windows\OpenBagus\release\OpenBagus-Setup.exe`):**
+  - Size: `1,754,208,778 bytes`
+  - SHA-256: `188b8ff6796d122477cbfe28cb47eb01c2964f2748766867a334d51945a464af`
+  - Silently installed into `E:\Projects\Tools Windows\OpenBagus\_installed\OpenBagus` with user `openbagus.json` (`d89638...`) and canonical `models/` preserved untouched.
+  - Verified live on installed binaries: `OpenBagus-CLI.exe --diagnostics` (`exit=0`), `OpenBagus.exe` Desktop GUI + 3D Companion (`WHITE`, `model_loaded: true`) + clean `WM_CLOSE` (`exit=0`, `gui_focus.json` cleaned), and `OpenBagus-CLI.exe` interactive `/bagusmax` -> `/mode deep` -> `/voice test` -> `BBCA` -> `/mode fast` -> `/bagusmax close` -> `/exit` (`exit=0`, zero leaked processes; live human microphone speech evaluation remains pending user testing).

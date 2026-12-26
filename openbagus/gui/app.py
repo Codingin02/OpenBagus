@@ -40,6 +40,14 @@ class OpenBagusDesktopAPI:
         self._msg_counter: int = 0
         self._is_busy: bool = False
         self._live_transitioning: bool = False
+        self._last_live_snapshot: dict[str, Any] = {
+            "live_running": False,
+            "companion_active": False,
+            "character_form": "WHITE",
+            "mic_status": "-",
+            "speaker_status": "-",
+            "listening": False,
+        }
         self._window: Any = None
         self._closing: bool = False
         self._warmup_callback = warmup_callback
@@ -135,36 +143,40 @@ class OpenBagusDesktopAPI:
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
+            transitioning = self._live_transitioning
+            snapshot = dict(self._last_live_snapshot)
             coord = self.shell.bagusmax_coordinator
+
+        if not transitioning:
             try:
                 st = coord.status()
-                live_running = coord.is_fully_ready()
-                comp_active = bool(st.companion_active)
-                char_form = st.character_form
-                mic_status = st.mic_status
-                spk_status = st.speaker_status
-                listening = st.listening
+                snapshot = {
+                    "live_running": bool(st.running),
+                    "companion_active": bool(st.companion_active),
+                    "character_form": st.character_form,
+                    "mic_status": st.mic_status,
+                    "speaker_status": st.speaker_status,
+                    "listening": st.listening,
+                }
+                with self._lock:
+                    self._last_live_snapshot = dict(snapshot)
             except Exception:
-                live_running = False
-                comp_active = False
-                char_form = "WHITE"
-                mic_status = "-"
-                spk_status = "-"
-                listening = False
+                pass
 
+        with self._lock:
             vs = getattr(self.shell, "voice_session", None)
             mic_muted = bool(vs and getattr(vs.controller.capture_stream, "is_muted", False))
 
             return {
                 "mode": getattr(self.shell, "current_mode", "FAST"),
                 "startup": dict(self._startup_report),
-                "companion_active": comp_active,
-                "live_running": live_running,
+                "companion_active": snapshot["companion_active"],
+                "live_running": snapshot["live_running"],
                 "live_transitioning": self._live_transitioning,
-                "character_form": char_form,
-                "mic_status": mic_status,
-                "speaker_status": spk_status,
-                "listening": listening,
+                "character_form": snapshot["character_form"],
+                "mic_status": snapshot["mic_status"],
+                "speaker_status": snapshot["speaker_status"],
+                "listening": snapshot["listening"],
                 "mic_muted": mic_muted,
                 "is_busy": self._is_busy,
                 "messages": list(self._messages),
@@ -518,10 +530,15 @@ def launch_desktop_gui(
 
     focus_handle = _start_focus_listener(target_user_dir, _focus_window)
 
+    _closing_done = [False]
+
     def _on_loaded() -> None:
         api.start_background_initialization()
 
     def _on_closing() -> None:
+        if _closing_done[0]:
+            return
+        _closing_done[0] = True
         api.mark_closing()
         try:
             shell._shutdown_live_services()

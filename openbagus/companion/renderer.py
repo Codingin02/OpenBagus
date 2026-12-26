@@ -1806,6 +1806,8 @@ class IPCServer:
                 "app": "openbagus_companion",
                 "version": IPC_VERSION,
                 "pid": os.getpid(),
+                "ppid": os.getppid(),
+                "token": os.environ.get("OPENBAGUS_COMPANION_TOKEN", ""),
                 "model_source": "CODEX_GLB",
                 "model_loaded": glb_verified,
                 "form": self.animator.character_form,

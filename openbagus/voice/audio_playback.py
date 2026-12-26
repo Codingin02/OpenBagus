@@ -1,12 +1,15 @@
-"""Low-latency audio playback manager with instant barge-in abort and generation tracking."""
+"""Low-latency audio playback manager with persistent OutputStream and instant barge-in abort."""
 
 from __future__ import annotations
 
+from collections import deque
+import atexit
 import logging
-import queue
+import sys
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
+import weakref
 import numpy as np
 
 from openbagus.voice.audio_devices import AudioDeviceManager
@@ -18,9 +21,30 @@ try:
 except ImportError:
     sd = None
 
+_ACTIVE_PLAYBACK_MANAGERS: weakref.WeakSet[AudioPlaybackManager] = weakref.WeakSet()
+
+
+def _shutdown_all_playback_managers() -> None:
+    """Close open AudioPlaybackManager streams BEFORE sounddevice atexit calls Pa_Terminate()."""
+    for mgr in list(_ACTIVE_PLAYBACK_MANAGERS):
+        try:
+            mgr.close()
+        except Exception:
+            pass
+
+
+atexit.register(_shutdown_all_playback_managers)
+
 
 class AudioPlaybackManager:
-    """Manages audio playback queue with instant interruption/barge-in cancellation and generation tracking."""
+    """Manages audio playback via a single persistent OutputStream with lock-safe barge-in abort.
+
+    Using global ``sd.play()`` / ``sd.stop()`` across chunks and barge-in threads tears down and
+    re-creates PortAudio WASAPI streams concurrently, triggering Windows heap corruption
+    (0xC0000374). This manager owns one persistent callback-driven ``sd.OutputStream`` and aborts
+    turns deterministically by draining in-memory sample buffers and bumping generation IDs without
+    closing the active PortAudio stream until ``close()``.
+    """
 
     def __init__(
         self,
@@ -40,19 +64,42 @@ class AudioPlaybackManager:
         self.on_interrupted = on_interrupted
         self.on_playback_level = on_playback_level
 
-        # Queue items: tuple[np.ndarray, int, int] (audio, samplerate, generation_id)
-        self._queue: queue.Queue[tuple[np.ndarray, int, int]] = queue.Queue()
+        # Lock hierarchy: _stream_lock -> _buffer_lock (callback acquires ONLY _buffer_lock).
+        self._stream_lock = threading.RLock()
+        self._buffer_lock = threading.Lock()
+        self._lock = self._buffer_lock
+
+        # Queue items: tuple[np.ndarray (frames, ch) float32, int generation_id]
+        self._chunk_queue: deque[tuple[np.ndarray, int]] = deque()
+        self._current_chunk: np.ndarray | None = None
+        self._current_offset: int = 0
+        self._current_chunk_gen: int = 0
+
         self._current_generation_id: int = 1
-        self._is_playing = False
-        self._is_muted = False
+        self._is_playing: bool = False
+        self._is_muted: bool = False
         self._stop_event = threading.Event()
+        self._monitor_stop_event = threading.Event()
+        self._monitor_wakeup = threading.Event()
         self._worker_thread: threading.Thread | None = None
-        self._lock = threading.Lock()
+
+        # Persistent stream state
+        self._stream: Any = None
         self._current_stream: Any = None
+        self._stream_device_id: int | None = None
+        self._stream_samplerate: int = int(default_samplerate)
+        self._stream_channels: int = 1
+        self._fallback_no_device: bool = False
+
+        # Deferred event notifications dispatched outside audio/buffer locks
+        self._needs_on_start: bool = False
+        self._needs_on_finish: bool = False
+        self._sim_chunk_started_at: float = 0.0
 
         # Render-reference tracking for echo suppression / full-duplex double-talk
         self._current_render_rms: float = 0.0
         self._render_energy_timestamp: float = 0.0
+        _ACTIVE_PLAYBACK_MANAGERS.add(self)
 
     @property
     def is_playing(self) -> bool:
@@ -64,7 +111,8 @@ class AudioPlaybackManager:
 
     @property
     def queue_size(self) -> int:
-        return self._queue.qsize()
+        with self._buffer_lock:
+            return len(self._chunk_queue)
 
     @property
     def current_generation_id(self) -> int:
@@ -78,9 +126,16 @@ class AudioPlaybackManager:
 
     def new_turn(self) -> int:
         """Starts a new generation turn, invalidating any previous turn's pending audio."""
-        with self._lock:
+        with self._buffer_lock:
             self._current_generation_id += 1
+            self._chunk_queue.clear()
+            self._current_chunk = None
+            self._current_offset = 0
+            self._current_chunk_gen = 0
+            self._needs_on_start = False
+            self._needs_on_finish = False
             self._stop_event.clear()
+            self._monitor_stop_event.clear()
             return self._current_generation_id
 
     def set_volume(self, volume: float) -> None:
@@ -97,29 +152,279 @@ class AudioPlaybackManager:
         samplerate: int | None = None,
         generation_id: int | None = None,
     ) -> None:
-        """Enqueues audio data for sequential playback with generation validation."""
-        target_gen = generation_id if generation_id is not None else self._current_generation_id
-        with self._lock:
-            # If generation already expired due to barge-in, drop immediately
-            if target_gen != self._current_generation_id:
-                logger.debug("Discarding stale audio chunk (chunk gen %d != current gen %d)", target_gen, self._current_generation_id)
-                return
+        """Enqueues audio data for sequential callback playback with generation validation."""
+        if audio is None or len(audio) == 0:
+            return
 
-        sr = samplerate or self.default_samplerate
-        # Ensure float32 format normalized to [-1.0, 1.0]
+        with self._buffer_lock:
+            target_gen = generation_id if generation_id is not None else self._current_generation_id
+            if target_gen != self._current_generation_id:
+                logger.debug(
+                    "Discarding stale audio chunk (chunk gen %d != current gen %d)",
+                    target_gen,
+                    self._current_generation_id,
+                )
+                return
+            if self._is_muted:
+                return
+            self._stop_event.clear()
+            self._monitor_stop_event.clear()
+
+        sr = int(samplerate or self.default_samplerate)
         if audio.dtype == np.int16:
             audio_f = (audio.astype(np.float32) / 32768.0) * self.volume
         else:
             audio_f = audio.astype(np.float32) * self.volume
 
-        self._queue.put((audio_f, sr, target_gen))
+        stream_sr, stream_ch = self._ensure_stream_open(preferred_sr=sr)
+        prepared = self._prepare_chunk_for_stream(audio_f, sr, stream_sr, stream_ch)
+        if len(prepared) == 0:
+            return
+
+        with self._buffer_lock:
+            if target_gen != self._current_generation_id or self._is_muted or self._stop_event.is_set():
+                logger.debug(
+                    "Discarding stale/aborted audio chunk after preparation (chunk gen %d vs current %d)",
+                    target_gen,
+                    self._current_generation_id,
+                )
+                return
+            self._chunk_queue.append((prepared, target_gen))
+            if not self._is_playing:
+                self._is_playing = True
+                self._needs_on_start = True
+                self._needs_on_finish = False
+                self._sim_chunk_started_at = 0.0
+            self._monitor_wakeup.set()
+
         self._ensure_worker_running()
 
+    def _resolve_output_device_id(self) -> int | None:
+        if self.device_id is not None:
+            return self.device_id
+        if not AudioDeviceManager.is_available():
+            return None
+        d = AudioDeviceManager.get_default_output_device()
+        return d.id if d else None
+
+    def _is_stream_active(self) -> bool:
+        stream = self._stream
+        if stream is None or self._fallback_no_device or sys.is_finalizing():
+            return False
+        try:
+            return bool(stream.active)
+        except Exception:
+            return False
+
+    def _ensure_stream_open(self, preferred_sr: int) -> tuple[int, int]:
+        """Lazily open one persistent callback OutputStream; fallback safely if no device."""
+        with self._stream_lock:
+            if sys.is_finalizing():
+                self._fallback_no_device = True
+                return int(preferred_sr or self.default_samplerate), 1
+            dev_out = self._resolve_output_device_id()
+            if (
+                self._stream is not None
+                and self._is_stream_active()
+                and self._stream_device_id == dev_out
+            ):
+                return self._stream_samplerate, self._stream_channels
+
+            if self._stream is not None:
+                self._close_stream_locked()
+
+            if sd is None or not AudioDeviceManager.is_available():
+                self._fallback_no_device = True
+                self._stream_device_id = dev_out
+                self._stream_samplerate = int(preferred_sr or self.default_samplerate)
+                self._stream_channels = 1
+                return self._stream_samplerate, self._stream_channels
+
+            native_sr = int(preferred_sr or self.default_samplerate)
+            stream_ch = 1
+            if dev_out is not None:
+                try:
+                    info = sd.query_devices(dev_out)
+                    native_sr = int(round(float(info.get("default_samplerate", 48000) or 48000)))
+                    max_ch = int(info.get("max_output_channels", 2) or 2)
+                    stream_ch = max(1, min(2, max_ch))
+                except Exception as exc:
+                    logger.debug("Playback device query fallback: %s", exc)
+
+            candidates: list[tuple[int | None, int, int]] = [
+                (dev_out, native_sr, stream_ch),
+                (dev_out, native_sr, 1),
+                (dev_out, int(preferred_sr or self.default_samplerate), 1),
+                (None, 48000, 2),
+                (None, int(preferred_sr or self.default_samplerate), 1),
+            ]
+            seen: set[tuple[int | None, int, int]] = set()
+            last_err: Exception | None = None
+
+            for cand_dev, cand_sr, cand_ch in candidates:
+                key = (cand_dev, cand_sr, cand_ch)
+                if key in seen or cand_sr <= 0 or cand_ch <= 0:
+                    continue
+                seen.add(key)
+                try:
+                    stream = sd.OutputStream(
+                        device=cand_dev,
+                        samplerate=cand_sr,
+                        channels=cand_ch,
+                        dtype="float32",
+                        blocksize=1024,
+                        callback=self._output_callback,
+                    )
+                    stream.start()
+                    self._stream = stream
+                    self._current_stream = stream
+                    self._stream_device_id = dev_out
+                    self._stream_samplerate = cand_sr
+                    self._stream_channels = cand_ch
+                    self._fallback_no_device = False
+                    logger.info(
+                        "Persistent OutputStream opened (device=%s, sr=%d, ch=%d)",
+                        cand_dev,
+                        cand_sr,
+                        cand_ch,
+                    )
+                    return cand_sr, cand_ch
+                except Exception as exc:
+                    last_err = exc
+                    logger.debug("OutputStream open candidate %s failed: %s", key, exc)
+
+            logger.warning("OutputStream unavailable (%s); using software timing fallback", last_err)
+            self._fallback_no_device = True
+            self._stream = None
+            self._current_stream = None
+            self._stream_device_id = dev_out
+            self._stream_samplerate = int(preferred_sr or self.default_samplerate)
+            self._stream_channels = 1
+            return self._stream_samplerate, self._stream_channels
+
+    def _close_stream_locked(self) -> None:
+        stream = self._stream
+        self._stream = None
+        self._current_stream = None
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def _prepare_chunk_for_stream(
+        self,
+        audio_f: np.ndarray,
+        orig_sr: int,
+        target_sr: int,
+        target_ch: int,
+    ) -> np.ndarray:
+        """Resample and shape audio into contiguous float32 (frames, target_ch)."""
+        if audio_f.ndim == 1:
+            mono = audio_f
+            if orig_sr != target_sr:
+                mono = self._resample_audio(mono, orig_sr, target_sr)
+            if len(mono) == 0:
+                return np.empty((0, target_ch), dtype=np.float32)
+            out = np.column_stack([mono] * target_ch).astype(np.float32, copy=False)
+            return np.ascontiguousarray(out, dtype=np.float32)
+
+        # Already 2D (samples, channels)
+        in_ch = audio_f.shape[1] if audio_f.shape[1] > 0 else 1
+        cols: list[np.ndarray] = []
+        for ch_idx in range(min(in_ch, target_ch)):
+            col = audio_f[:, ch_idx]
+            if orig_sr != target_sr:
+                col = self._resample_audio(col, orig_sr, target_sr)
+            cols.append(col)
+        if not cols or len(cols[0]) == 0:
+            return np.empty((0, target_ch), dtype=np.float32)
+        while len(cols) < target_ch:
+            cols.append(cols[0])
+        out = np.column_stack(cols[:target_ch]).astype(np.float32, copy=False)
+        return np.ascontiguousarray(out, dtype=np.float32)
+
+    def _output_callback(
+        self,
+        outdata: np.ndarray,
+        frames: int,
+        time_info: Any,
+        status: Any,
+    ) -> None:
+        """PortAudio real-time callback; acquires only _buffer_lock with zero PortAudio API calls."""
+        with self._buffer_lock:
+            if self._is_muted or self._stop_event.is_set():
+                outdata.fill(0.0)
+                self._current_render_rms = 0.0
+                self._render_energy_timestamp = 0.0
+                return
+
+            written = 0
+            cur_gen = self._current_generation_id
+            while written < frames:
+                if self._current_chunk is None or self._current_chunk_gen != cur_gen:
+                    self._current_chunk = None
+                    self._current_offset = 0
+                    self._current_chunk_gen = 0
+                    while self._chunk_queue:
+                        nxt_audio, nxt_gen = self._chunk_queue.popleft()
+                        if nxt_gen == cur_gen and len(nxt_audio) > 0:
+                            self._current_chunk = nxt_audio
+                            self._current_offset = 0
+                            self._current_chunk_gen = nxt_gen
+                            break
+                    if self._current_chunk is None:
+                        break
+
+                avail = len(self._current_chunk) - self._current_offset
+                if avail <= 0:
+                    self._current_chunk = None
+                    self._current_offset = 0
+                    continue
+
+                take = min(frames - written, avail)
+                src_slice = self._current_chunk[self._current_offset : self._current_offset + take]
+                if src_slice.ndim == outdata.ndim:
+                    outdata[written : written + take] = src_slice
+                else:
+                    outdata[written : written + take, :] = src_slice.reshape(-1, 1)
+
+                self._current_offset += take
+                written += take
+                if self._current_offset >= len(self._current_chunk):
+                    self._current_chunk = None
+                    self._current_offset = 0
+                    self._current_chunk_gen = 0
+
+            if written < frames:
+                outdata[written:] = 0.0
+
+            if written > 0:
+                active = outdata[:written]
+                curr_rms = float(np.sqrt(np.mean(np.square(active))))
+                self._current_render_rms = curr_rms
+                self._render_energy_timestamp = time.time()
+            else:
+                self._current_render_rms = 0.0
+                self._render_energy_timestamp = 0.0
+                if self._is_playing and not self._chunk_queue and self._current_chunk is None:
+                    self._is_playing = False
+                    self._needs_on_finish = True
+                    self._monitor_wakeup.set()
+
     def _ensure_worker_running(self) -> None:
-        with self._lock:
+        with self._buffer_lock:
+            self._monitor_stop_event.clear()
             if self._worker_thread is None or not self._worker_thread.is_alive():
-                self._stop_event.clear()
-                self._worker_thread = threading.Thread(target=self._playback_loop, daemon=True, name="AudioPlaybackWorker")
+                self._worker_thread = threading.Thread(
+                    target=self._playback_loop,
+                    daemon=True,
+                    name="AudioPlaybackMonitor",
+                )
                 self._worker_thread.start()
 
     @staticmethod
@@ -135,166 +440,154 @@ class AudioPlaybackManager:
             audio,
         ).astype(np.float32)
 
-    def _playback_loop(self) -> None:
-        """Sequential playback loop processing audio chunks with sample-rate negotiation and Windows COM safety."""
-        import ctypes
-        co_initialized = False
-        try:
-            if hasattr(ctypes, "windll") and hasattr(ctypes.windll, "ole32"):
-                ctypes.windll.ole32.CoInitialize(None)
-                co_initialized = True
-        except Exception:
-            pass
+    def _advance_software_fallback_locked(self, now_mono: float) -> None:
+        """Advance simulated chunk queue ONLY when hardware OutputStream could not open."""
+        if self._is_muted or self._stop_event.is_set():
+            return
 
-        try:
-            while not self._stop_event.is_set():
-                try:
-                    audio, sr, chunk_gen = self._queue.get(timeout=0.1)
-                except queue.Empty:
-                    if self._is_playing:
-                        self._is_playing = False
-                        if self.on_finish:
-                            try:
-                                self.on_finish()
-                            except Exception:
-                                pass
-                    continue
+        cur_gen = self._current_generation_id
+        if self._current_chunk is None or self._current_chunk_gen != cur_gen:
+            self._current_chunk = None
+            while self._chunk_queue:
+                nxt_audio, nxt_gen = self._chunk_queue.popleft()
+                if nxt_gen == cur_gen and len(nxt_audio) > 0:
+                    self._current_chunk = nxt_audio
+                    self._current_offset = 0
+                    self._current_chunk_gen = nxt_gen
+                    self._sim_chunk_started_at = now_mono
+                    break
 
-                # Drop chunk if invalidated by barge-in or stop
-                if self._stop_event.is_set() or self._is_muted or chunk_gen != self._current_generation_id:
-                    self._queue.task_done()
-                    continue
-
-                if not self._is_playing:
-                    self._is_playing = True
-                    if self.on_start:
-                        try:
-                            self.on_start()
-                        except Exception:
-                            pass
-
-                try:
-                    dev_out = self.device_id
-                    if dev_out is None:
-                        d = AudioDeviceManager.get_default_output_device()
-                        dev_out = d.id if d else None
-
-                    play_audio = audio
-                    play_sr = sr
-
-                    # Safe sample-rate and channel negotiation with output device (WASAPI/DirectSound compatibility)
-                    if dev_out is not None and sd is not None:
-                        try:
-                            info = sd.query_devices(dev_out)
-                            native_sr = int(info.get("default_samplerate", 48000))
-                            max_ch = int(info.get("max_output_channels", 2))
-                            if native_sr != sr:
-                                play_audio = self._resample_audio(audio, sr, native_sr)
-                                play_sr = native_sr
-                            # Convert mono 1D array to 2D multi-channel array matching device capability
-                            if play_audio.ndim == 1 and max_ch >= 2:
-                                play_audio = np.column_stack([play_audio] * min(2, max_ch))
-                        except Exception as e_negotiate:
-                            logger.debug("Playback sample rate/channel negotiation fallback: %s", e_negotiate)
-
-                    sd.play(play_audio, samplerate=play_sr, device=dev_out)
-
-                    # Check stop event during chunk duration and emit synchronized playback levels
-                    chunk_dur = len(play_audio) / play_sr
-                    chunk_start = time.time()
-                    deadline = chunk_start + chunk_dur
-                    last_level_emit = 0.0
-                    last_rms = 0.0
-
-                    while time.time() < deadline:
-                        if self._stop_event.is_set() or chunk_gen != self._current_generation_id:
-                            sd.stop()
-                            break
-                        now = time.time()
-                        if self.on_playback_level and (now - last_level_emit >= 0.033):
-                            last_level_emit = now
-                            elapsed = now - chunk_start
-                            curr_s = int(elapsed * play_sr)
-                            w_len = int(0.04 * play_sr)
-                            start_i = max(0, min(len(play_audio) - 1, curr_s))
-                            end_i = max(0, min(len(play_audio), start_i + w_len))
-                            if end_i > start_i:
-                                sub = play_audio[start_i:end_i]
-                                curr_rms = float(np.sqrt(np.mean(np.square(sub))))
-                                self._current_render_rms = curr_rms
-                                self._render_energy_timestamp = now
-                                smoothed = 0.60 * last_rms + 0.40 * curr_rms
-                                last_rms = smoothed
-                                amp = min(1.0, max(0.0, smoothed * 3.5))
-                                try:
-                                    self.on_playback_level(amp)
-                                except Exception:
-                                    pass
-                        time.sleep(0.01)
-
+        if self._current_chunk is not None:
+            sr = max(1, self._stream_samplerate)
+            chunk_dur = len(self._current_chunk) / sr
+            elapsed = max(0.0, now_mono - self._sim_chunk_started_at)
+            if elapsed >= chunk_dur:
+                self._current_chunk = None
+                self._sim_chunk_started_at = 0.0
+                if not self._chunk_queue:
+                    self._is_playing = False
+                    self._needs_on_finish = True
                     self._current_render_rms = 0.0
                     self._render_energy_timestamp = 0.0
-                    if self.on_playback_level:
-                        try:
-                            self.on_playback_level(0.0)
-                        except Exception:
-                            pass
-
-                except Exception as e:
-                    logger.warning("Error during audio chunk playback: %s", e)
-                finally:
-                    self._current_render_rms = 0.0
-                    self._render_energy_timestamp = 0.0
-                    self._queue.task_done()
-
+            else:
+                curr_s = int(elapsed * sr)
+                w_len = max(1, int(0.04 * sr))
+                start_i = max(0, min(len(self._current_chunk) - 1, curr_s))
+                end_i = max(start_i + 1, min(len(self._current_chunk), start_i + w_len))
+                sub = self._current_chunk[start_i:end_i]
+                self._current_render_rms = float(np.sqrt(np.mean(np.square(sub))))
+                self._render_energy_timestamp = time.time()
+        elif self._is_playing and not self._chunk_queue:
             self._is_playing = False
+            self._needs_on_finish = True
             self._current_render_rms = 0.0
             self._render_energy_timestamp = 0.0
-            if self.on_playback_level:
+
+    def _playback_loop(self) -> None:
+        """Lightweight monitor dispatching companion/UI events outside PortAudio and locks."""
+        last_level_emit = 0.0
+        last_rms = 0.0
+        emitted_nonzero = False
+
+        while not self._monitor_stop_event.is_set() and not sys.is_finalizing():
+            self._monitor_wakeup.wait(timeout=0.03)
+            self._monitor_wakeup.clear()
+            if self._monitor_stop_event.is_set() or sys.is_finalizing():
+                break
+
+            with self._buffer_lock:
+                stream_active = self._is_stream_active()
+                if not stream_active and self._fallback_no_device and self._is_playing:
+                    self._advance_software_fallback_locked(time.monotonic())
+
+                fire_start = self._needs_on_start
+                self._needs_on_start = False
+                fire_finish = self._needs_on_finish
+                self._needs_on_finish = False
+                playing = self._is_playing and not self._stop_event.is_set() and not self._is_muted
+                curr_rms = self._current_render_rms if playing else 0.0
+
+            if fire_start and self.on_start:
                 try:
-                    self.on_playback_level(0.0)
+                    self.on_start()
                 except Exception:
                     pass
-        finally:
-            if co_initialized:
+
+            now = time.time()
+            if playing:
+                if self.on_playback_level and (now - last_level_emit >= 0.033):
+                    last_level_emit = now
+                    smoothed = 0.60 * last_rms + 0.40 * curr_rms
+                    last_rms = smoothed
+                    amp = min(1.0, max(0.0, smoothed * 3.5))
+                    emitted_nonzero = True
+                    try:
+                        self.on_playback_level(amp)
+                    except Exception:
+                        pass
+            elif emitted_nonzero:
+                last_rms = 0.0
+                emitted_nonzero = False
+                if self.on_playback_level:
+                    try:
+                        self.on_playback_level(0.0)
+                    except Exception:
+                        pass
+
+            if fire_finish and self.on_finish:
                 try:
-                    ctypes.windll.ole32.CoUninitialize()
+                    self.on_finish()
                 except Exception:
                     pass
 
     def stop_playback(self, interrupted: bool = True) -> None:
-        """Instantly aborts audio playback, bumps generation, and drains queue (Barge-In support)."""
-        with self._lock:
+        """Instantly aborts playback by bumping generation and clearing buffers (lock-safe barge-in)."""
+        with self._buffer_lock:
             self._current_generation_id += 1
             self._stop_event.set()
-            # Drain queue
-            while not self._queue.empty():
-                try:
-                    self._queue.get_nowait()
-                    self._queue.task_done()
-                except (queue.Empty, ValueError):
-                    break
-
-            # Immediately stop sounddevice driver
-            if AudioDeviceManager.is_available():
-                try:
-                    sd.stop()
-                except Exception:
-                    pass
+            self._chunk_queue.clear()
+            self._current_chunk = None
+            self._current_offset = 0
+            self._current_chunk_gen = 0
+            self._needs_on_start = False
+            self._needs_on_finish = False
+            self._sim_chunk_started_at = 0.0
 
             was_playing = self._is_playing
             self._is_playing = False
             self._current_render_rms = 0.0
             self._render_energy_timestamp = 0.0
+            self._monitor_wakeup.set()
 
-            if self.on_playback_level:
-                try:
-                    self.on_playback_level(0.0)
-                except Exception:
-                    pass
+        if self.on_playback_level:
+            try:
+                self.on_playback_level(0.0)
+            except Exception:
+                pass
 
-            if was_playing and interrupted and self.on_interrupted:
-                try:
-                    self.on_interrupted()
-                except Exception:
-                    pass
+        if was_playing and interrupted and self.on_interrupted:
+            try:
+                self.on_interrupted()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        """Stop playback, shut down monitor thread, and close the persistent OutputStream."""
+        self.stop_playback(interrupted=False)
+        self._monitor_stop_event.set()
+        self._monitor_wakeup.set()
+        worker = self._worker_thread
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=1.0)
+        self._worker_thread = None
+        with self._stream_lock:
+            self._close_stream_locked()
+
+    def __del__(self) -> None:
+        try:
+            lock = getattr(self, "_stream_lock", None)
+            if lock is not None:
+                with lock:
+                    self._close_stream_locked()
+        except Exception:
+            pass
