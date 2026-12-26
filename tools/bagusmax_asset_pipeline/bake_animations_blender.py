@@ -357,117 +357,169 @@ def _build_clips() -> list[tuple[str, bool, int | None, list[tuple[float, dict[s
     )
 
     # 3. PRABOWO_OKEGAS — 126 BPM seamless 8-beat loop (3.8095s)
-    # Iconic Joget Gemoy: tucked bent-elbow arms swaying smoothly in front of chest/waist,
-    # gentle hip sway left-right, counter-rolled thighs so BOTH feet stay firmly planted flat on Y=0!
+    # Matching user's reference (01:34):
+    #   Beats 0-3: BOTH bent-elbow hands angled diagonally FORWARD-LEFT (+X, +Z),
+    #              stepping/hopping diagonally forward-left with bouncy "geper" knee spring!
+    #   Beats 4-7: Exact mirror — BOTH bent-elbow hands angled diagonally FORWARD-RIGHT (-X, +Z),
+    #              stepping/hopping diagonally forward-right with bouncy "geper" knee spring!
     b = 60.0 / 126.0  # 0.4762s per beat
     prabowo_okegas = (
         "prabowo_okegas", True, 126, [
-            # Beat 0: Dip & sway left, tucked elbows groove in front
-            (0 * b, {
-                "hip_x": 0.045, "hip_y": -0.016, "hip_roll": -0.045, "hip_yaw": -0.12,
-                "torso_lean_z": 0.06, "torso_twist_y": 0.14, "torso_lean_x": 0.04,
-                "head_tilt": -0.10, "head_nod": 0.06, "head_turn": -0.06,
-                "l_sh": 0.05, "l_ap": -0.58, "l_ar": 0.26, "l_fp": -1.12, "l_fr": -0.22, "l_hr": 0.14,
-                "l_curl": 0.82, "l_thm_curl": 0.45, "l_spread": 0.0,
-                "r_sh": 0.03, "r_ap": -0.42, "r_ar": -0.18, "r_fp": -0.96, "r_fr": 0.18, "r_hr": -0.12,
-                "r_curl": 0.16, "r_spread": 0.16,
-                "l_thigh_p": -0.14, "l_thigh_r": 0.045, "l_shin_p": 0.24, "l_foot_p": -0.10,
-                "r_thigh_p": -0.10, "r_thigh_r": 0.045, "r_shin_p": 0.18, "r_foot_p": -0.08,
+            # Beat 0: Dip ready diagonally forward-left, both hands angled forward-left
+            (0.0 * b, {
+                "hip_x": 0.055, "hip_z": 0.055, "hip_y": -0.024, "hip_roll": -0.035, "hip_yaw": 0.30,
+                "torso_lean_z": 0.04, "torso_twist_y": 0.16, "torso_lean_x": 0.08,
+                "head_tilt": -0.08, "head_nod": 0.05, "head_turn": 0.10,
+                "l_sh": 0.05, "l_ap": -0.82, "l_ar": 0.14, "l_ay": 0.28, "l_fp": -1.16, "l_fr": -0.14,
+                "l_curl": 0.88, "l_thm_curl": 0.55,
+                "r_sh": 0.06, "r_ap": -0.92, "r_ar": 0.22, "r_ay": 0.34, "r_fp": -1.04, "r_fr": 0.20,
+                "r_curl": 0.82, "r_thm_curl": 0.50,
+                "l_thigh_p": -0.24, "l_thigh_r": 0.035, "l_shin_p": 0.42, "l_foot_p": -0.18,
+                "r_thigh_p": -0.16, "r_thigh_r": 0.035, "r_shin_p": 0.30, "r_foot_p": -0.14,
             }),
-            # Beat 1: Rise mid
-            (1 * b, {
-                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.00,
-                "torso_lean_z": 0.00, "torso_twist_y": 0.00, "torso_lean_x": 0.00,
-                "head_tilt": 0.00, "head_nod": -0.04, "head_turn": 0.00,
-                "l_sh": 0.04, "l_ap": -0.52, "l_ar": 0.22, "l_fp": -1.04, "l_fr": -0.10,
-                "l_curl": 0.45, "l_spread": 0.06,
-                "r_sh": 0.04, "r_ap": -0.52, "r_ar": -0.22, "r_fp": -1.04, "r_fr": 0.10,
-                "r_curl": 0.45, "r_spread": 0.06,
-                "l_thigh_p": -0.04, "l_shin_p": 0.08, "l_foot_p": -0.04,
-                "r_thigh_p": -0.04, "r_shin_p": 0.08, "r_foot_p": -0.04,
+            # Beat 0.5: Springy "geper" bounce up forward-left
+            (0.5 * b, {
+                "hip_x": 0.060, "hip_z": 0.065, "hip_y": 0.008, "hip_roll": -0.025, "hip_yaw": 0.31,
+                "torso_lean_z": 0.03, "torso_twist_y": 0.17, "torso_lean_x": 0.04,
+                "head_tilt": -0.05, "head_nod": -0.04, "head_turn": 0.10,
+                "l_sh": 0.06, "l_ap": -0.80, "l_ar": 0.15, "l_ay": 0.28, "l_fp": -1.16, "l_fr": -0.16,
+                "l_curl": 0.65, "l_thm_curl": 0.40,
+                "r_sh": 0.07, "r_ap": -0.88, "r_ar": 0.22, "r_ay": 0.34, "r_fp": -1.04, "r_fr": 0.20,
+                "r_curl": 0.62, "r_thm_curl": 0.38,
+                "l_thigh_p": -0.08, "l_thigh_r": 0.025, "l_shin_p": 0.14, "l_foot_p": -0.06,
+                "r_thigh_p": -0.05, "r_thigh_r": 0.025, "r_shin_p": 0.10, "r_foot_p": -0.05,
             }),
-            # Beat 2: Dip & sway right, mirror groove
-            (2 * b, {
-                "hip_x": -0.045, "hip_y": -0.016, "hip_roll": 0.045, "hip_yaw": 0.12,
-                "torso_lean_z": -0.06, "torso_twist_y": -0.14, "torso_lean_x": 0.04,
-                "head_tilt": 0.10, "head_nod": 0.06, "head_turn": 0.06,
-                "r_sh": 0.05, "r_ap": -0.58, "r_ar": -0.26, "r_fp": -1.12, "r_fr": 0.22, "r_hr": -0.14,
-                "r_curl": 0.82, "r_thm_curl": 0.45, "r_spread": 0.0,
-                "l_sh": 0.03, "l_ap": -0.42, "l_ar": 0.18, "l_fp": -0.96, "l_fr": -0.18, "l_hr": 0.12,
-                "l_curl": 0.16, "l_spread": 0.16,
-                "r_thigh_p": -0.14, "r_thigh_r": -0.045, "r_shin_p": 0.24, "r_foot_p": -0.10,
-                "l_thigh_p": -0.10, "l_thigh_r": -0.045, "l_shin_p": 0.18, "l_foot_p": -0.08,
+            # Beat 1: Second geper dip further forward-left (hands pump slightly down-up)
+            (1.0 * b, {
+                "hip_x": 0.072, "hip_z": 0.080, "hip_y": -0.026, "hip_roll": -0.040, "hip_yaw": 0.33,
+                "torso_lean_z": 0.04, "torso_twist_y": 0.18, "torso_lean_x": 0.08,
+                "head_tilt": -0.09, "head_nod": 0.07, "head_turn": 0.12,
+                "l_sh": 0.05, "l_ap": -0.74, "l_ar": 0.12, "l_ay": 0.25, "l_fp": -1.24, "l_fr": -0.16,
+                "l_curl": 0.92, "l_thm_curl": 0.58,
+                "r_sh": 0.06, "r_ap": -0.84, "r_ar": 0.22, "r_ay": 0.32, "r_fp": -1.14, "r_fr": 0.22,
+                "r_curl": 0.88, "r_thm_curl": 0.55,
+                "l_thigh_p": -0.26, "l_thigh_r": 0.040, "l_shin_p": 0.44, "l_foot_p": -0.18,
+                "r_thigh_p": -0.17, "r_thigh_r": 0.040, "r_shin_p": 0.32, "r_foot_p": -0.15,
             }),
-            # Beat 3: Bounce through center
-            (3 * b, {
-                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.00,
-                "head_tilt": 0.00, "head_nod": -0.04, "head_turn": 0.00,
-                "l_sh": 0.04, "l_ap": -0.56, "l_ar": 0.24, "l_fp": -1.08, "l_fr": 0.10,
-                "l_curl": 0.25, "l_spread": 0.10,
-                "r_sh": 0.04, "r_ap": -0.56, "r_ar": -0.24, "r_fp": -1.08, "r_fr": -0.10,
-                "r_curl": 0.25, "r_spread": 0.10,
-                "l_thigh_p": -0.05, "l_shin_p": 0.09, "l_foot_p": -0.04,
-                "r_thigh_p": -0.05, "r_shin_p": 0.09, "r_foot_p": -0.04,
+            # Beat 1.5: Springy bounce up again
+            (1.5 * b, {
+                "hip_x": 0.078, "hip_z": 0.088, "hip_y": 0.008, "hip_roll": -0.020, "hip_yaw": 0.32,
+                "torso_lean_z": 0.03, "torso_twist_y": 0.16, "torso_lean_x": 0.04,
+                "head_tilt": -0.06, "head_nod": -0.04, "head_turn": 0.10,
+                "l_sh": 0.07, "l_ap": -0.82, "l_ar": 0.16, "l_ay": 0.28, "l_fp": -1.16, "l_fr": -0.18,
+                "l_curl": 0.55, "l_thm_curl": 0.35, "l_spread": 0.08,
+                "r_sh": 0.07, "r_ap": -0.90, "r_ar": 0.22, "r_ay": 0.34, "r_fp": -1.04, "r_fr": 0.22,
+                "r_curl": 0.55, "r_thm_curl": 0.35, "r_spread": 0.08,
+                "l_thigh_p": -0.10, "l_thigh_r": 0.02, "l_shin_p": 0.18, "l_foot_p": -0.08,
+                "r_thigh_p": -0.06, "r_thigh_r": 0.02, "r_shin_p": 0.12, "r_foot_p": -0.06,
             }),
-            # Beat 4: Signature compact "Oke Gas!" twin bent-elbow cheer + two-finger accent (fits cleanly inside window!)
-            (4 * b, {
-                "hip_x": 0.048, "hip_y": -0.018, "hip_roll": -0.05, "hip_yaw": -0.14,
-                "torso_lean_z": 0.07, "torso_twist_y": 0.16, "torso_lean_x": -0.02,
-                "head_tilt": -0.12, "head_nod": 0.05, "head_turn": -0.06,
-                "l_sh": 0.06, "l_ap": -0.68, "l_ar": 0.36, "l_fp": -1.05, "l_fr": 0.24, "l_hr": 0.20,
-                "l_idx_curl": 0.04, "l_mid_curl": 0.06, "l_rng_curl": 0.85, "l_thm_curl": 0.65, "l_spread": 0.20,
-                "r_sh": 0.05, "r_ap": -0.56, "r_ar": -0.28, "r_fp": -1.02, "r_fr": -0.18, "r_hr": -0.16,
-                "r_curl": 0.12, "r_spread": 0.18,
-                "l_thigh_p": -0.16, "l_thigh_r": 0.05, "l_shin_p": 0.26, "l_foot_p": -0.10,
-                "r_thigh_p": -0.12, "r_thigh_r": 0.05, "r_shin_p": 0.20, "r_foot_p": -0.08,
+            # Beat 2: Deep groove forward-left dip
+            (2.0 * b, {
+                "hip_x": 0.085, "hip_z": 0.085, "hip_y": -0.026, "hip_roll": -0.04, "hip_yaw": 0.30,
+                "torso_lean_z": 0.04, "torso_twist_y": 0.15, "torso_lean_x": 0.08,
+                "head_tilt": -0.09, "head_nod": 0.06, "head_turn": 0.10,
+                "l_sh": 0.06, "l_ap": -0.78, "l_ar": 0.14, "l_ay": 0.26, "l_fp": -1.18, "l_fr": -0.16,
+                "l_curl": 0.90, "l_thm_curl": 0.55,
+                "r_sh": 0.07, "r_ap": -0.88, "r_ar": 0.22, "r_ay": 0.32, "r_fp": -1.08, "r_fr": 0.22,
+                "r_curl": 0.86, "r_thm_curl": 0.52,
+                "l_thigh_p": -0.24, "l_thigh_r": 0.04, "l_shin_p": 0.42, "l_foot_p": -0.18,
+                "r_thigh_p": -0.16, "r_thigh_r": 0.04, "r_shin_p": 0.30, "r_foot_p": -0.14,
             }),
-            # Beat 5: Bounce up, cheerful twin hands sway
-            (5 * b, {
-                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.01, "hip_yaw": 0.00,
-                "torso_lean_z": -0.01, "torso_twist_y": 0.00, "torso_lean_x": -0.02,
-                "head_tilt": 0.03, "head_nod": -0.05,
-                "l_sh": 0.06, "l_ap": -0.60, "l_ar": 0.30, "l_fp": -1.02, "l_fr": -0.12,
-                "l_curl": 0.14, "l_spread": 0.16,
-                "r_sh": 0.06, "r_ap": -0.60, "r_ar": -0.30, "r_fp": -1.02, "r_fr": 0.12,
-                "r_curl": 0.14, "r_spread": 0.16,
-                "l_thigh_p": -0.04, "l_shin_p": 0.08, "l_foot_p": -0.04,
-                "r_thigh_p": -0.04, "r_shin_p": 0.08, "r_foot_p": -0.04,
+            # Beat 3: Smooth center hop-pivot to switch side!
+            (3.0 * b, {
+                "hip_x": 0.000, "hip_z": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.00,
+                "torso_lean_z": 0.00, "torso_twist_y": 0.00, "torso_lean_x": 0.03,
+                "head_tilt": 0.00, "head_nod": -0.03, "head_turn": 0.00,
+                "l_sh": 0.05, "l_ap": -0.68, "l_ar": 0.18, "l_ay": 0.0, "l_fp": -1.08, "l_fr": 0.0,
+                "l_curl": 0.50, "l_spread": 0.06,
+                "r_sh": 0.05, "r_ap": -0.68, "r_ar": -0.18, "r_ay": 0.0, "r_fp": -1.08, "r_fr": 0.0,
+                "r_curl": 0.50, "r_spread": 0.06,
+                "l_thigh_p": -0.08, "l_shin_p": 0.14, "l_foot_p": -0.06,
+                "r_thigh_p": -0.08, "r_shin_p": 0.14, "r_foot_p": -0.06,
             }),
-            # Beat 6: Mirror right sway with "Oke Gas!" two-finger accent
-            (6 * b, {
-                "hip_x": -0.048, "hip_y": -0.018, "hip_roll": 0.05, "hip_yaw": 0.14,
-                "torso_lean_z": -0.07, "torso_twist_y": -0.16, "torso_lean_x": -0.02,
-                "head_tilt": 0.12, "head_nod": 0.05, "head_turn": 0.06,
-                "r_sh": 0.06, "r_ap": -0.68, "r_ar": -0.36, "r_fp": -1.05, "r_fr": -0.24, "r_hr": -0.20,
-                "r_idx_curl": 0.04, "r_mid_curl": 0.06, "r_rng_curl": 0.85, "r_thm_curl": 0.65, "r_spread": 0.20,
-                "l_sh": 0.05, "l_ap": -0.56, "l_ar": 0.28, "l_fp": -1.02, "l_fr": 0.18, "l_hr": 0.16,
-                "l_curl": 0.12, "l_spread": 0.18,
-                "r_thigh_p": -0.16, "r_thigh_r": -0.05, "r_shin_p": 0.26, "r_foot_p": -0.10,
-                "l_thigh_p": -0.12, "l_thigh_r": -0.05, "l_shin_p": 0.20, "l_foot_p": -0.08,
+            # Beat 4: Mirror — Dip ready diagonally forward-right, both hands angled forward-right
+            (4.0 * b, {
+                "hip_x": -0.055, "hip_z": 0.055, "hip_y": -0.024, "hip_roll": 0.035, "hip_yaw": -0.30,
+                "torso_lean_z": -0.04, "torso_twist_y": -0.16, "torso_lean_x": 0.08,
+                "head_tilt": 0.08, "head_nod": 0.05, "head_turn": -0.10,
+                "r_sh": 0.05, "r_ap": -0.82, "r_ar": -0.14, "r_ay": -0.28, "r_fp": -1.16, "r_fr": 0.14,
+                "r_curl": 0.88, "r_thm_curl": 0.55,
+                "l_sh": 0.06, "l_ap": -0.92, "l_ar": -0.22, "l_ay": -0.34, "l_fp": -1.04, "l_fr": -0.20,
+                "l_curl": 0.82, "l_thm_curl": 0.50,
+                "r_thigh_p": -0.24, "r_thigh_r": -0.035, "r_shin_p": 0.42, "r_foot_p": -0.18,
+                "l_thigh_p": -0.16, "l_thigh_r": -0.035, "l_shin_p": 0.30, "l_foot_p": -0.14,
             }),
-            # Beat 7: Return smoothly to seam
-            (7 * b, {
-                "hip_x": 0.020, "hip_y": -0.008, "hip_roll": -0.02, "hip_yaw": -0.06,
-                "torso_lean_z": 0.03, "torso_twist_y": 0.06,
-                "head_tilt": -0.05, "head_nod": -0.03,
-                "l_sh": 0.05, "l_ap": -0.56, "l_ar": 0.25, "l_fp": -1.08, "l_fr": -0.15,
-                "l_curl": 0.55, "l_spread": 0.04,
-                "r_sh": 0.04, "r_ap": -0.46, "r_ar": -0.22, "r_fp": -0.98, "r_fr": 0.12,
-                "r_curl": 0.26, "r_spread": 0.12,
-                "l_thigh_p": -0.09, "l_thigh_r": 0.02, "l_shin_p": 0.16, "l_foot_p": -0.07,
-                "r_thigh_p": -0.07, "r_thigh_r": 0.02, "r_shin_p": 0.12, "r_foot_p": -0.05,
+            # Beat 4.5: Springy "geper" bounce up forward-right
+            (4.5 * b, {
+                "hip_x": -0.060, "hip_z": 0.065, "hip_y": 0.008, "hip_roll": 0.025, "hip_yaw": -0.31,
+                "torso_lean_z": -0.03, "torso_twist_y": -0.17, "torso_lean_x": 0.04,
+                "head_tilt": 0.05, "head_nod": -0.04, "head_turn": -0.10,
+                "r_sh": 0.06, "r_ap": -0.80, "r_ar": -0.15, "r_ay": -0.28, "r_fp": -1.16, "r_fr": 0.16,
+                "r_curl": 0.65, "r_thm_curl": 0.40,
+                "l_sh": 0.07, "l_ap": -0.88, "l_ar": -0.22, "l_ay": -0.34, "l_fp": -1.04, "l_fr": -0.20,
+                "l_curl": 0.62, "l_thm_curl": 0.38,
+                "r_thigh_p": -0.08, "r_thigh_r": -0.025, "r_shin_p": 0.14, "r_foot_p": -0.06,
+                "l_thigh_p": -0.05, "l_thigh_r": -0.025, "l_shin_p": 0.10, "l_foot_p": -0.05,
+            }),
+            # Beat 5: Second geper dip further forward-right
+            (5.0 * b, {
+                "hip_x": -0.072, "hip_z": 0.080, "hip_y": -0.026, "hip_roll": 0.040, "hip_yaw": -0.33,
+                "torso_lean_z": -0.04, "torso_twist_y": -0.18, "torso_lean_x": 0.08,
+                "head_tilt": 0.09, "head_nod": 0.07, "head_turn": -0.12,
+                "r_sh": 0.05, "r_ap": -0.74, "r_ar": -0.12, "r_ay": -0.25, "r_fp": -1.24, "r_fr": 0.16,
+                "r_curl": 0.92, "r_thm_curl": 0.58,
+                "l_sh": 0.06, "l_ap": -0.84, "l_ar": -0.22, "l_ay": -0.32, "l_fp": -1.14, "l_fr": -0.22,
+                "l_curl": 0.88, "l_thm_curl": 0.55,
+                "r_thigh_p": -0.26, "r_thigh_r": -0.040, "r_shin_p": 0.44, "r_foot_p": -0.18,
+                "l_thigh_p": -0.17, "l_thigh_r": -0.040, "l_shin_p": 0.32, "l_foot_p": -0.15,
+            }),
+            # Beat 5.5: Springy bounce up again
+            (5.5 * b, {
+                "hip_x": -0.078, "hip_z": 0.088, "hip_y": 0.008, "hip_roll": 0.020, "hip_yaw": -0.32,
+                "torso_lean_z": -0.03, "torso_twist_y": -0.16, "torso_lean_x": 0.04,
+                "head_tilt": 0.06, "head_nod": -0.04, "head_turn": -0.10,
+                "r_sh": 0.07, "r_ap": -0.82, "r_ar": -0.16, "r_ay": -0.28, "r_fp": -1.16, "r_fr": 0.18,
+                "r_curl": 0.55, "r_thm_curl": 0.35, "r_spread": 0.08,
+                "l_sh": 0.07, "l_ap": -0.90, "l_ar": -0.22, "l_ay": -0.34, "l_fp": -1.04, "l_fr": -0.22,
+                "l_curl": 0.55, "l_thm_curl": 0.35, "l_spread": 0.08,
+                "r_thigh_p": -0.10, "r_thigh_r": -0.02, "r_shin_p": 0.18, "r_foot_p": -0.08,
+                "l_thigh_p": -0.06, "l_thigh_r": -0.02, "l_shin_p": 0.12, "l_foot_p": -0.06,
+            }),
+            # Beat 6: Deep groove forward-right dip
+            (6.0 * b, {
+                "hip_x": -0.085, "hip_z": 0.085, "hip_y": -0.026, "hip_roll": 0.04, "hip_yaw": -0.30,
+                "torso_lean_z": -0.04, "torso_twist_y": -0.15, "torso_lean_x": 0.08,
+                "head_tilt": 0.09, "head_nod": 0.06, "head_turn": -0.10,
+                "r_sh": 0.06, "r_ap": -0.78, "r_ar": -0.14, "r_ay": -0.26, "r_fp": -1.18, "r_fr": 0.16,
+                "r_curl": 0.90, "r_thm_curl": 0.55,
+                "l_sh": 0.07, "l_ap": -0.88, "l_ar": -0.22, "l_ay": -0.32, "l_fp": -1.08, "l_fr": -0.22,
+                "l_curl": 0.86, "l_thm_curl": 0.52,
+                "r_thigh_p": -0.24, "r_thigh_r": -0.04, "r_shin_p": 0.42, "r_foot_p": -0.18,
+                "l_thigh_p": -0.16, "l_thigh_r": -0.04, "l_shin_p": 0.30, "l_foot_p": -0.14,
+            }),
+            # Beat 7: Smooth center pivot returning to seam
+            (7.0 * b, {
+                "hip_x": 0.000, "hip_z": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.00,
+                "torso_lean_z": 0.00, "torso_twist_y": 0.00, "torso_lean_x": 0.03,
+                "head_tilt": 0.00, "head_nod": -0.03, "head_turn": 0.00,
+                "l_sh": 0.05, "l_ap": -0.68, "l_ar": 0.18, "l_ay": 0.0, "l_fp": -1.08, "l_fr": 0.0,
+                "l_curl": 0.50, "l_spread": 0.06,
+                "r_sh": 0.05, "r_ap": -0.68, "r_ar": -0.18, "r_ay": 0.0, "r_fp": -1.08, "r_fr": 0.0,
+                "r_curl": 0.50, "r_spread": 0.06,
+                "l_thigh_p": -0.08, "l_shin_p": 0.14, "l_foot_p": -0.06,
+                "r_thigh_p": -0.08, "r_shin_p": 0.14, "r_foot_p": -0.06,
             }),
             # Seam matches beat 0 identically
-            (8 * b, {
-                "hip_x": 0.045, "hip_y": -0.016, "hip_roll": -0.045, "hip_yaw": -0.12,
-                "torso_lean_z": 0.06, "torso_twist_y": 0.14, "torso_lean_x": 0.04,
-                "head_tilt": -0.10, "head_nod": 0.06, "head_turn": -0.06,
-                "l_sh": 0.05, "l_ap": -0.58, "l_ar": 0.26, "l_fp": -1.12, "l_fr": -0.22, "l_hr": 0.14,
-                "l_curl": 0.82, "l_thm_curl": 0.45, "l_spread": 0.0,
-                "r_sh": 0.03, "r_ap": -0.42, "r_ar": -0.18, "r_fp": -0.96, "r_fr": 0.18, "r_hr": -0.12,
-                "r_curl": 0.16, "r_spread": 0.16,
-                "l_thigh_p": -0.14, "l_thigh_r": 0.045, "l_shin_p": 0.24, "l_foot_p": -0.10,
-                "r_thigh_p": -0.10, "r_thigh_r": 0.045, "r_shin_p": 0.18, "r_foot_p": -0.08,
+            (8.0 * b, {
+                "hip_x": 0.055, "hip_z": 0.055, "hip_y": -0.024, "hip_roll": -0.035, "hip_yaw": 0.30,
+                "torso_lean_z": 0.04, "torso_twist_y": 0.16, "torso_lean_x": 0.08,
+                "head_tilt": -0.08, "head_nod": 0.05, "head_turn": 0.10,
+                "l_sh": 0.05, "l_ap": -0.82, "l_ar": 0.14, "l_ay": 0.28, "l_fp": -1.16, "l_fr": -0.14,
+                "l_curl": 0.88, "l_thm_curl": 0.55,
+                "r_sh": 0.06, "r_ap": -0.92, "r_ar": 0.22, "r_ay": 0.34, "r_fp": -1.04, "r_fr": 0.20,
+                "r_curl": 0.82, "r_thm_curl": 0.50,
+                "l_thigh_p": -0.24, "l_thigh_r": 0.035, "l_shin_p": 0.42, "l_foot_p": -0.18,
+                "r_thigh_p": -0.16, "r_thigh_r": 0.035, "r_shin_p": 0.30, "r_foot_p": -0.14,
             }),
         ]
     )

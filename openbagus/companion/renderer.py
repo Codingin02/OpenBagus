@@ -1398,9 +1398,16 @@ class CharacterAnimator:
             t_rim_col = (1.0, 0.45, 0.65)
             t_rim_str = max(t_rim_str, 0.55)
 
-        # Gesture-specific eye/rim & additive micro-motion
+        # Gesture-specific eye/rim & real gravity-driven "geper" micro-hops for Oke Gas dance
         if g == "prabowo_okegas":
-            beat = t * (2.0 * math.pi * 126.0 / 60.0)
+            beat_sec = 60.0 / 126.0
+            beat = t * (2.0 * math.pi / beat_sec)
+            beat_phase = (self._active_clip_time % (8.0 * beat_sec)) / beat_sec
+            # Trigger springy Newtonian hop on diagonal bounce beats (0, 1, 2, 4, 5, 6)
+            sub = beat_phase % 1.0
+            b_idx = int(beat_phase)
+            if b_idx in (0, 1, 2, 4, 5, 6) and sub < 0.12 and self.gravity.y <= 0.002 and self.gravity.vy <= 0.0:
+                self.gravity.apply_impulse(0.95)
             t_eye_happy = 1.0
             t_rim_col = (0.35 + 0.55 * (0.5 + 0.5 * math.sin(beat * 0.5)), 0.82, 1.0 - 0.45 * (0.5 + 0.5 * math.sin(beat * 0.5)))
             t_rim_str = 0.82
