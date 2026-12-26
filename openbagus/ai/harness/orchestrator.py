@@ -213,10 +213,24 @@ class AgentHarness:
             )
 
         # Standalone Chart Popup intent (opens chart window ONLY without opening chat!)
-        chart_match = re.search(r"\b(?:tampilkan|lihat|buka|tunjukkan|kasih\s+lihat|munculkan)\s+(?:grafik|chart)\b", lower_q)
+        chart_match = re.search(
+            r"\b(?:tampilkan|lihat|liatin|buka|bukain|tunjukkan|kasih\s+lihat|munculkan)\s+"
+            r"(?:(?:grafik|chart)\b|(?:btc|eth|sol|bnb|xrp|doge|ada|bbca|bbri|bmri|bbni|tlkm|asii|antm|adro|ptba|icbp|indf|goto|buka|bris|isat|untr|klbf|bren|ammn|pgas|medc|ratu)(?:usdt|usd)?\b)",
+            lower_q,
+        )
         if chart_match:
             chart_resp = self._handle_standalone_chart_intent(user_query, lower_q, ctx, t_start, stream_callback)
             if chart_resp is not None:
+                return chart_resp
+
+        # Market misidentification correction ("Itu bukan saham, itu kan kripto" -> never dump stale BBCA!)
+        if re.search(r"\bbukan\s+saham\b", lower_q) and re.search(r"\bkripto|crypto\b", lower_q):
+            ctx.market = "CRYPTO"
+            if ctx.active_ticker not in ("BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA"):
+                ctx.active_ticker = "BTC"
+            chart_resp = self._handle_standalone_chart_intent(f"buka grafik {ctx.active_ticker}", f"buka grafik {ctx.active_ticker.lower()}", ctx, t_start, stream_callback)
+            if chart_resp is not None:
+                chart_resp.content = f"Maaf, betul sekali! {ctx.active_ticker} adalah kripto, bukan saham. " + chart_resp.content
                 return chart_resp
 
         # STEP 1a-2: Conversational Emotion & Gesture Scenario Engine (1,500+ Indonesian scenarios)
@@ -946,10 +960,11 @@ class AgentHarness:
         elif re.search(r"\b(?:h1|1h|1\s*jam)\b", lower_q):
             tf = "1h"
 
-        tokens = re.findall(r"\b[A-Za-z]{2,6}\b", user_query.upper())
+        tokens = re.findall(r"\b[A-Za-z]{2,8}\b", user_query.upper())
         for tok in tokens:
-            if tok in crypto_syms:
-                sym = tok
+            base = re.sub(r"(?:USDT|USD)$", "", tok)
+            if base in crypto_syms:
+                sym = base
                 is_crypto = True
                 break
         if not sym:

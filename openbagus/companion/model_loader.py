@@ -567,6 +567,32 @@ def _apply_foot_grounding(
     return dy
 
 
+def compute_dual_quats(skin_mats: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Convert rigid (32, 4, 4) skinning matrices into GLSL Dual Quaternions ``(qr, qd)``.
+
+    Both output arrays have shape ``(32, 4)`` float32 in GLSL ``[x, y, z, w]`` layout.
+    Eliminates Linear Blend Skinning candy-wrapper pinching & balloon deflation at
+    shoulders and elbows across all angles.
+    """
+    from openbagus.companion.animation_clips import mat3_to_quat_wxyz
+    n = len(skin_mats)
+    qr = np.zeros((n, 4), dtype=np.float32)
+    qd = np.zeros((n, 4), dtype=np.float32)
+    qr[:, 3] = 1.0
+    for i in range(n):
+        m = skin_mats[i]
+        # mat3_to_quat_wxyz returns [w, x, y, z] -> reorder to GLSL [x, y, z, w]
+        qw, qx, qy, qz = mat3_to_quat_wxyz(m[:3, :3])
+        qr[i] = (qx, qy, qz, qw)
+        tx, ty, tz = float(m[0, 3]), float(m[1, 3]), float(m[2, 3])
+        # Dual part: qd = 0.5 * (0, t) * qr
+        qd[i, 0] = 0.5 * (tx * qw + ty * qz - tz * qy)
+        qd[i, 1] = 0.5 * (-tx * qz + ty * qw + tz * qx)
+        qd[i, 2] = 0.5 * (tx * qy - ty * qx + tz * qw)
+        qd[i, 3] = 0.5 * (-tx * qx - ty * qy - tz * qz)
+    return qr, qd
+
+
 def get_joint_world_positions(form: str, skin_mats: np.ndarray | None = None) -> dict[str, np.ndarray]:
     """Return posed 3D model-space joint positions from ``skin_mats`` (or rest pose)."""
     asset = get_model_asset(form)

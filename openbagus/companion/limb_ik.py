@@ -298,6 +298,49 @@ class InteractiveLimbController:
     def has_active_overrides(self) -> bool:
         return bool(self._states)
 
+    def get_balance_pose(self) -> dict[str, float]:
+        """Compute active counterbalance shifts & arm extension while a leg/foot is lifted against gravity."""
+        out: dict[str, float] = {}
+        fl = self._states.get("Foot_L")
+        fr = self._states.get("Foot_R")
+        lift_l = 0.0
+        lift_r = 0.0
+        z_l = 0.0
+        z_r = 0.0
+        if fl is not None and fl.blend > 0.02:
+            lift_l = max(0.0, min(1.0, (float(fl.target_pos[1]) - 0.08) / 0.24)) * float(fl.blend)
+            z_l = float(fl.target_pos[2]) - float(fl.rest_pos[2])
+        if fr is not None and fr.blend > 0.02:
+            lift_r = max(0.0, min(1.0, (float(fr.target_pos[1]) - 0.08) / 0.24)) * float(fr.blend)
+            z_r = float(fr.target_pos[2]) - float(fr.rest_pos[2])
+
+        net_lift = lift_l - lift_r
+        total_lift = max(lift_l, lift_r)
+        if total_lift <= 0.01:
+            return out
+
+        # Shift hips directly over the planted support leg & lean torso opposite to prevent falling!
+        out["hip_x"] = -0.115 * net_lift
+        out["hip_roll"] = 0.055 * net_lift
+        out["torso_lean_z"] = -0.135 * net_lift
+        swing_z = z_l if lift_l >= lift_r else z_r
+        out["torso_lean_x"] = max(-0.22, min(0.22, -swing_z * 0.65 * total_lift))
+        # Bend planted standing knee slightly to absorb full body weight
+        if lift_l > lift_r:
+            out["r_knee_bend"] = 0.14 * lift_l
+        else:
+            out["l_knee_bend"] = 0.14 * lift_r
+        # Instinctively extend both arms gently outward for dynamic balance
+        if "Hand_L" not in self._states:
+            out["l_arm_roll"] = 0.42 * total_lift
+            out["l_forearm_pitch"] = -0.22 * total_lift
+            out["l_finger_spread"] = 0.18 * total_lift
+        if "Hand_R" not in self._states:
+            out["r_arm_roll"] = -0.42 * total_lift
+            out["r_forearm_pitch"] = -0.22 * total_lift
+            out["r_finger_spread"] = 0.18 * total_lift
+        return out
+
     def get_ik_overrides(self) -> dict[str, np.ndarray]:
         """Return per-joint world-space 3x3 rotation overrides for ``compute_skin_matrices``."""
         overrides: dict[str, np.ndarray] = {}

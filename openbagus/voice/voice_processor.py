@@ -123,37 +123,42 @@ class VoiceProfileProcessor:
         out = audio.astype(np.float32)
         orig_len = len(out)
 
-        # 0. Optional expressive pitch contour modulation (only when non-neutral or punctuated)
+        # 0. Real duration-preserving masculine baritone pitch shift (-2.5 semitones)
+        # Uses Hann-windowed dual-grain overlap-add so even offline Piper fallback keeps
+        # natural male speaking tempo and warm baritone pitch (never female/chipmunk).
         em = (emotion or "NEUTRAL").strip().upper()
-        if orig_len > 256 and (em != "NEUTRAL" or is_question or is_exclamation):
-            ratio_curve = np.ones(orig_len, dtype=np.float32)
+        if orig_len > 1024:
+            semi = -2.5
             if em in ("HAPPY", "CHEER"):
-                ratio_curve *= 1.07
+                semi += 0.8
             elif em == "SURPRISED":
-                ratio_curve *= 1.11
+                semi += 1.3
             elif em == "SAD":
-                ratio_curve *= 0.92
+                semi -= 1.0
             elif em == "ANGRY":
-                ratio_curve *= 0.96
+                semi -= 0.7
             elif em == "CONFUSED":
-                ratio_curve *= 1.02
-
-            if is_question:
-                tail_start = int(orig_len * 0.72)
-                tail_len = max(1, orig_len - tail_start)
-                ratio_curve[tail_start:] *= np.linspace(1.0, 1.14, tail_len, dtype=np.float32)
-            elif is_exclamation:
-                peak_end = max(1, int(orig_len * 0.35))
-                ratio_curve[:peak_end] *= np.linspace(1.07, 1.0, peak_end, dtype=np.float32)
-
-            src_pos = np.cumsum(ratio_curve)
-            src_pos = (src_pos - src_pos[0]) * ((orig_len - 1) / max(1e-6, src_pos[-1] - src_pos[0]))
-            out = np.interp(src_pos, np.arange(orig_len, dtype=np.float32), out).astype(np.float32)
-
+                semi += 0.3
+            pitch_factor = float(2.0 ** (semi / 12.0))
+            out = self._ola_pitch_shift(out, sample_rate, pitch_factor)
             if em == "ANGRY":
                 out *= 1.12
             elif em == "SAD":
                 out *= 0.88
+
+        # Optional subtle tail rise for questions / opening emphasis for exclamations
+        if orig_len > 512 and (is_question or is_exclamation):
+            ratio_curve = np.ones(orig_len, dtype=np.float32)
+            if is_question:
+                tail_start = int(orig_len * 0.72)
+                tail_len = max(1, orig_len - tail_start)
+                ratio_curve[tail_start:] *= np.linspace(1.0, 1.12, tail_len, dtype=np.float32)
+            elif is_exclamation:
+                peak_end = max(1, int(orig_len * 0.35))
+                ratio_curve[:peak_end] *= np.linspace(1.05, 1.0, peak_end, dtype=np.float32)
+            src_pos = np.cumsum(ratio_curve)
+            src_pos = (src_pos - src_pos[0]) * ((orig_len - 1) / max(1e-6, src_pos[-1] - src_pos[0]))
+            out = np.interp(src_pos, np.arange(orig_len, dtype=np.float32), out).astype(np.float32)
 
         # 1. Low-mid warmth shelf (adds chest resonance around 140-260 Hz)
         if self.params.warmth_gain_db > 0.1 and orig_len > 6:
@@ -193,6 +198,29 @@ class VoiceProfileProcessor:
 
         # Strict invariant: exact array length preservation
         return out.astype(np.float32)
+
+    @staticmethod
+    def _ola_pitch_shift(audio: np.ndarray, sample_rate: int, pitch_factor: float) -> np.ndarray:
+        """Pure-NumPy duration-preserving pitch shifter using dual Hann-windowed delay taps."""
+        if abs(pitch_factor - 1.0) < 0.01 or len(audio) < 512:
+            return audio
+        n = len(audio)
+        win_len = max(256, int(sample_rate * 0.032))  # 32 ms natural voice window
+        rate = (1.0 - pitch_factor) / float(win_len)
+        idx = np.arange(n, dtype=np.float32)
+        p1 = (idx * abs(rate)) % 1.0
+        p2 = (p1 + 0.5) % 1.0
+        if rate > 0:
+            d1 = p1 * win_len
+            d2 = p2 * win_len
+        else:
+            d1 = (1.0 - p1) * win_len
+            d2 = (1.0 - p2) * win_len
+        w1 = 0.5 * (1.0 - np.cos(2.0 * np.pi * p1))
+        w2 = 0.5 * (1.0 - np.cos(2.0 * np.pi * p2))
+        s1 = np.interp(np.clip(idx - d1, 0, n - 1), idx, audio)
+        s2 = np.interp(np.clip(idx - d2, 0, n - 1), idx, audio)
+        return (s1 * w1 + s2 * w2).astype(np.float32)
 
     @property
     def warmth_gain_db(self) -> float:

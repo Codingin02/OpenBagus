@@ -159,6 +159,7 @@ class LocalTTSEngine:
         # Real-time voice profile processor (gentle warmth, high smoothing, robot resonance)
         from openbagus.voice.voice_processor import VoiceProfileProcessor
         self.processor = VoiceProfileProcessor(preset=self.preset)
+        self._edge_ram_cache: dict[tuple[str, str, str], np.ndarray] = {}
 
         self._model_path, self._config_path = self._resolve_model_paths(model_path, config_path)
         self._init_voice()
@@ -301,9 +302,9 @@ class LocalTTSEngine:
         emotion: str = "NEUTRAL",
         is_question: bool = False,
         is_exclamation: bool = False,
-        timeout_s: float = 2.5,
+        timeout_s: float = 10.0,
     ) -> np.ndarray | None:
-        """Synthesize expressive neural speech entirely in RAM via edge-tts + PyAV (zero disk files)."""
+        """Synthesize expressive MALE neural speech entirely in RAM via edge-tts + PyAV (zero disk files)."""
         if edge_tts is None or _av is None:
             return None
         if os.environ.get("OPENBAGUS_TTS_OFFLINE", "").strip() in ("1", "true", "yes"):
@@ -312,6 +313,7 @@ class LocalTTSEngine:
         if (os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UNITTEST_RUNNING") or "unittest" in sys.modules) and os.environ.get("OPENBAGUS_TTS_ONLINE_IN_TESTS") != "1":
             return None
 
+        # Always MALE neural voices: id-ID-ArdiNeural (Indonesian male) / en-US-AndrewNeural (English male)
         voice_name = "en-US-AndrewNeural" if use_english else "id-ID-ArdiNeural"
         em = (emotion or "NEUTRAL").strip().upper()
         rate, pitch, vol = _EDGE_EMOTION_PROSODY.get(em, ("+0%", "+0Hz", "+0%"))
@@ -320,6 +322,11 @@ class LocalTTSEngine:
         elif is_exclamation and em in ("NEUTRAL", "CALM"):
             rate = "+5%"
             pitch = "+3Hz"
+
+        cache_key = (voice_name, f"{rate}|{pitch}|{vol}", text.strip())
+        cached = self._edge_ram_cache.get(cache_key)
+        if cached is not None:
+            return cached.copy() * self.volume if self.volume != 1.0 else cached.copy()
 
         async def _collect_mp3() -> bytes:
             buf = bytearray()
@@ -346,11 +353,12 @@ class LocalTTSEngine:
             if not pcm_parts:
                 return None
             audio = np.concatenate(pcm_parts).astype(np.float32)
-            if self.volume != 1.0:
-                audio *= self.volume
-            return audio
+            if len(self._edge_ram_cache) >= 64:
+                self._edge_ram_cache.pop(next(iter(self._edge_ram_cache)), None)
+            self._edge_ram_cache[cache_key] = audio
+            return audio.copy() * self.volume if self.volume != 1.0 else audio.copy()
         except Exception as exc:
-            logger.debug("Expressive neural TTS unavailable (%s); using offline Piper fallback", exc)
+            logger.warning("Male neural TTS (%s) unavailable (%s); using male-tuned offline Piper fallback", voice_name, exc)
             return None
 
     def _init_voice(self) -> None:

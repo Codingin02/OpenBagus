@@ -84,6 +84,10 @@ uniform mat4 model;
 uniform mat4 view;
 uniform mat4 proj;
 uniform mat4 joint_matrices[32];
+uniform vec4 joint_qr[32];
+uniform vec4 joint_qd[32];
+uniform int use_dqs;
+uniform vec2 shoulder_lift_lr; // (left_lift, right_lift) for Baymax inflatable balloon shoulder fullness
 uniform vec4 eye_expr;       // (blink, happy, angry, sad)
 uniform float eye_surprise;
 
@@ -91,6 +95,10 @@ out vec3 v_world_pos;
 out vec3 v_normal;
 out vec3 v_color;
 out vec2 v_material;
+
+vec3 quat_rotate(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
 
 void main() {
     vec3 pos = in_position;
@@ -128,16 +136,54 @@ void main() {
     int j3 = int(clamp(in_joints.w, 0.0, 31.0));
     vec4 w = in_weights;
     float wsum = w.x + w.y + w.z + w.w;
-    mat4 skin = (wsum > 0.0001)
-        ? ((joint_matrices[j0] * w.x + joint_matrices[j1] * w.y + joint_matrices[j2] * w.z + joint_matrices[j3] * w.w) / wsum)
-        : mat4(1.0);
 
-    vec4 skinned_pos = skin * vec4(pos, 1.0);
-    vec4 world_pos = model * skinned_pos;
-    gl_Position = proj * view * world_pos;
-    v_world_pos = vec3(world_pos);
-    mat3 normal_mat = mat3(transpose(inverse(model * skin)));
-    v_normal = normalize(normal_mat * nrm);
+    vec4 skinned_pos;
+    vec3 skinned_nrm;
+    if (use_dqs > 0 && wsum > 0.0001) {
+        // Dual-Quaternion Skinning: preserves full inflatable balloon volume at shoulders & elbows!
+        vec4 q0 = joint_qr[j0];
+        float s1 = (dot(q0, joint_qr[j1]) < 0.0) ? -1.0 : 1.0;
+        float s2 = (dot(q0, joint_qr[j2]) < 0.0) ? -1.0 : 1.0;
+        float s3 = (dot(q0, joint_qr[j3]) < 0.0) ? -1.0 : 1.0;
+
+        vec4 qr = q0 * w.x + joint_qr[j1] * (w.y * s1) + joint_qr[j2] * (w.z * s2) + joint_qr[j3] * (w.w * s3);
+        vec4 qd = joint_qd[j0] * w.x + joint_qd[j1] * (w.y * s1) + joint_qd[j2] * (w.z * s2) + joint_qd[j3] * (w.w * s3);
+        float qlen = max(length(qr), 0.00001);
+        qr /= qlen;
+        qd /= qlen;
+
+        vec3 t = 2.0 * (qr.w * qd.xyz - qd.w * qr.xyz + cross(qr.xyz, qd.xyz));
+        skinned_pos = vec4(quat_rotate(qr, pos) + t, 1.0);
+        skinned_nrm = quat_rotate(qr, nrm);
+
+        // Baymax inflatable balloon shoulder volume compensation:
+        // Keeps ShoulderVolume_L (7) & ShoulderVolume_R (17) plump & elongated instead of pinched/flat!
+        float sv_l = 0.0;
+        float sv_r = 0.0;
+        if (j0 == 7) sv_l += w.x; if (j1 == 7) sv_l += w.y; if (j2 == 7) sv_l += w.z; if (j3 == 7) sv_l += w.w;
+        if (j0 == 17) sv_r += w.x; if (j1 == 17) sv_r += w.y; if (j2 == 17) sv_r += w.z; if (j3 == 17) sv_r += w.w;
+        float sv_l_s = smoothstep(0.10, 0.85, sv_l);
+        float sv_r_s = smoothstep(0.10, 0.85, sv_r);
+        float puff = (sv_l_s * clamp(shoulder_lift_lr.x, 0.0, 1.0) + sv_r_s * clamp(shoulder_lift_lr.y, 0.0, 1.0)) * 0.026;
+        if (puff > 0.0001) {
+            skinned_pos.xyz += normalize(skinned_nrm) * puff;
+        }
+
+        vec4 world_pos = model * skinned_pos;
+        gl_Position = proj * view * world_pos;
+        v_world_pos = vec3(world_pos);
+        v_normal = normalize(mat3(model) * skinned_nrm);
+    } else {
+        mat4 skin = (wsum > 0.0001)
+            ? ((joint_matrices[j0] * w.x + joint_matrices[j1] * w.y + joint_matrices[j2] * w.z + joint_matrices[j3] * w.w) / wsum)
+            : mat4(1.0);
+        skinned_pos = skin * vec4(pos, 1.0);
+        vec4 world_pos = model * skinned_pos;
+        gl_Position = proj * view * world_pos;
+        v_world_pos = vec3(world_pos);
+        mat3 normal_mat = mat3(transpose(inverse(model * skin)));
+        v_normal = normalize(normal_mat * nrm);
+    }
     v_color = in_color;
     v_material = in_material;
 }
@@ -1732,9 +1778,11 @@ class InteractionManager:
         self.drag_start_screen_y: float = 0.0
         self.last_left_click_time: float = 0.0
 
-        # Mouse 3D rotation state
+        # Mouse 3D rotation state (Right-drag OR Middle/Scroll-wheel click-drag!)
         self.right_pressed: bool = False
         self.is_right_dragging: bool = False
+        self.middle_pressed: bool = False
+        self.is_middle_dragging: bool = False
         self.rot_start_cx: float = 0.0
         self.rot_start_cy: float = 0.0
         self.rot_start_yaw: float = 0.0
@@ -1878,6 +1926,31 @@ class InteractionManager:
                         self.save_now()
                     self.last_left_click_time = now
 
+        elif button == glfw.MOUSE_BUTTON_MIDDLE:
+            if action == glfw.PRESS:
+                # Scroll-wheel click focuses 3D window and orbits 3D view smoothly
+                try:
+                    if hasattr(glfw, "focus_window"):
+                        glfw.focus_window(window)
+                    if os.name == "nt" and hasattr(glfw, "get_win32_window"):
+                        import ctypes
+                        hwnd = glfw.get_win32_window(window)
+                        if hwnd:
+                            ctypes.windll.user32.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+                self.middle_pressed = True
+                self.is_middle_dragging = False
+                self.rot_start_cx = cx
+                self.rot_start_cy = cy
+                self.rot_start_yaw = self.user_yaw
+                self.rot_start_pitch = self.user_pitch
+            elif action == glfw.RELEASE:
+                self.middle_pressed = False
+                if self.is_middle_dragging:
+                    self.is_middle_dragging = False
+                    self.save_now()
+
         elif button == glfw.MOUSE_BUTTON_RIGHT:
             if action == glfw.PRESS:
                 self.right_pressed = True
@@ -1922,11 +1995,14 @@ class InteractionManager:
                 self.win_y = clamped_y
                 self.dirty = True
 
-        elif self.right_pressed:
+        elif self.right_pressed or self.middle_pressed:
             dx = xpos - self.rot_start_cx
             dy = ypos - self.rot_start_cy
             if abs(dx) > 2.0 or abs(dy) > 2.0:
-                self.is_right_dragging = True
+                if self.right_pressed:
+                    self.is_right_dragging = True
+                if self.middle_pressed:
+                    self.is_middle_dragging = True
                 # Sensitivity: 0.45 degrees per pixel
                 self.user_yaw = (self.rot_start_yaw + dx * 0.45) % 360.0
                 self.user_pitch = max(-65.0, min(65.0, self.rot_start_pitch + dy * 0.45))
@@ -2153,6 +2229,16 @@ class GPUModelBuffers:
                 if "joint_matrices" in self.prog:
                     ident = np.repeat(np.eye(4, dtype=np.float32)[None, :, :], 32, axis=0)
                     self.prog["joint_matrices"].write(ident.tobytes())
+                if "joint_qr" in self.prog and "joint_qd" in self.prog:
+                    id_qr = np.zeros((32, 4), dtype=np.float32)
+                    id_qr[:, 3] = 1.0
+                    id_qd = np.zeros((32, 4), dtype=np.float32)
+                    self.prog["joint_qr"].write(id_qr.tobytes())
+                    self.prog["joint_qd"].write(id_qd.tobytes())
+                if "use_dqs" in self.prog:
+                    self.prog["use_dqs"].value = 1
+                if "shoulder_lift_lr" in self.prog:
+                    self.prog["shoulder_lift_lr"].value = (0.0, 0.0)
                 if "eye_expr" in self.prog:
                     self.prog["eye_expr"].value = (0.0, 0.0, 0.0, 0.0)
                 if "eye_surprise" in self.prog:
@@ -2193,6 +2279,29 @@ class GPUModelBuffers:
             col_major = np.ascontiguousarray(mats[:32].transpose(0, 2, 1), dtype=np.float32)
             if "joint_matrices" in self.prog:
                 self.prog["joint_matrices"].write(col_major.tobytes())
+            if "joint_qr" in self.prog and "joint_qd" in self.prog:
+                from openbagus.companion.model_loader import compute_dual_quats
+                qr, qd = compute_dual_quats(mats[:32])
+                self.prog["joint_qr"].write(np.ascontiguousarray(qr, dtype=np.float32).tobytes())
+                self.prog["joint_qd"].write(np.ascontiguousarray(qd, dtype=np.float32).tobytes())
+            if "use_dqs" in self.prog:
+                self.prog["use_dqs"].value = 1
+            if "shoulder_lift_lr" in self.prog:
+                if self.form == "white":
+                    try:
+                        rc = mats[3, :3, :3]
+                        rl = rc.T @ mats[8, :3, :3]
+                        rr = rc.T @ mats[18, :3, :3]
+                        ang_l = math.acos(max(-1.0, min(1.0, (float(np.trace(rl)) - 1.0) * 0.5)))
+                        ang_r = math.acos(max(-1.0, min(1.0, (float(np.trace(rr)) - 1.0) * 0.5)))
+                        self.prog["shoulder_lift_lr"].value = (
+                            min(1.0, max(0.0, ang_l / 1.35)),
+                            min(1.0, max(0.0, ang_r / 1.35)),
+                        )
+                    except Exception:
+                        self.prog["shoulder_lift_lr"].value = (0.0, 0.0)
+                else:
+                    self.prog["shoulder_lift_lr"].value = (0.0, 0.0)
             if "eye_expr" in self.prog:
                 self.prog["eye_expr"].value = (
                     float(params.get("blink", 0.0)),
@@ -2782,6 +2891,9 @@ def run_renderer(port: int) -> None:
         params = animator.get_params()
         if interaction.limb_ik is not None and interaction.limb_ik.has_active_overrides():
             params["ik_overrides"] = interaction.limb_ik.get_ik_overrides()
+            bal = interaction.limb_ik.get_balance_pose()
+            for bk, bv in bal.items():
+                params[bk] = float(params.get(bk, 0.0)) + float(bv)
             if interaction.limb_ik.landing_impulse > 0.0:
                 params["l_knee_bend"] = max(float(params.get("l_knee_bend", 0.0)), interaction.limb_ik.landing_impulse)
                 params["r_knee_bend"] = max(float(params.get("r_knee_bend", 0.0)), interaction.limb_ik.landing_impulse)
