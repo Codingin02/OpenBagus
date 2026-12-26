@@ -470,10 +470,11 @@ class OpenBagusDesktopAPI:
         return {"ok": True}
 
     def _trigger_dance_with_audio(self, track_name: str) -> None:
+        dur_s = 4.2 if track_name == "jokowi_joget" else 11.5
         comp = getattr(self.shell, "_companion", None)
         if comp is not None and comp._is_connected():
-            comp.trigger_gesture(track_name, duration=11.5)
-            comp.set_emotion("HAPPY", duration=11.5)
+            comp.trigger_gesture(track_name, duration=dur_s)
+            comp.set_emotion("HAPPY", duration=dur_s)
 
         def _play() -> None:
             try:
@@ -490,7 +491,7 @@ class OpenBagusDesktopAPI:
                     playback_manager=pm,
                     stop_event=stop_ev,
                     tts_engine=tts,
-                    duration_s=11.4,
+                    duration_s=4.0 if track_name == "jokowi_joget" else 11.4,
                 )
             except Exception as exc:
                 logger.warning("Dance audio playback failed: %s", exc)

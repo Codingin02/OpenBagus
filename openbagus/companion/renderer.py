@@ -1074,10 +1074,15 @@ class CharacterAnimator:
             self.gesture = clean
             self.gesture_timer = duration or 4.2
             return
-        if clean in ("prabowo_okegas", "jokowi_joget"):
+        if clean == "prabowo_okegas":
             self.set_emotion("HAPPY", duration or 11.5)
             self.gesture = clean
             self.gesture_timer = duration if duration > 0.0 else 11.5
+            return
+        if clean == "jokowi_joget":
+            self.set_emotion("HAPPY", duration or 4.2)
+            self.gesture = clean
+            self.gesture_timer = duration if duration > 0.0 else 4.2
             return
         if clean == "cheer":
             self.set_emotion("HAPPY", duration or 4.0)
@@ -1777,7 +1782,7 @@ class InteractionManager:
                     (0, None),
                     (201, "Gestur: Sapa (Hai)"),
                     (202, "Joget: Prabowo (Oke Gas!)"),
-                    (209, "Joget: Hidup Jokowi!"),
+                    (209, "Salam: Hidup Jokowi!"),
                     (210, "Pose: Mikir (Tangan di Dagu)"),
                     (203, "Gestur: Hormat"),
                     (204, "Emosi: Senang"),

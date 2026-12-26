@@ -38,7 +38,7 @@ TRACK_CONFIGS: dict[str, dict[str, Any]] = {
         "custom_names": ("oke_gas", "okegas", "prabowo"),
     },
     "jokowi_joget": {
-        "chant": "Hidup Jokowi! Ayo semangat goyang bareng Bagusmax! Maju terus, mantap jiwa!",
+        "chant": "Hidup Jokowi!",
         "chords_hz": [
             (196.00, 246.94, 293.66),  # G major
             (146.83, 185.00, 220.00),  # D major
@@ -48,6 +48,7 @@ TRACK_CONFIGS: dict[str, dict[str, Any]] = {
         "bass_hz": [98.00, 73.42, 82.41, 130.81],
         "melody": [392.00, 493.88, 587.33, 587.33, 659.25, 587.33, 493.88, 523.25],
         "custom_names": ("hidup_jokowi", "jokowi"),
+        "default_duration_s": 4.0,
     },
     "dance": {
         "chant": "Asyik! Ayo goyang bareng Bagusmax!",

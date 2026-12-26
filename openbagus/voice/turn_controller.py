@@ -619,7 +619,7 @@ class VoiceTurnController:
 
         if self._companion is not None:
             try:
-                dur = 11.5 if resp_dance_audio else 4.5
+                dur = (4.2 if resp_gesture == "jokowi_joget" else 11.5) if resp_dance_audio else 4.5
                 if resp_gesture:
                     self._companion.trigger_gesture(resp_gesture, duration=dur)
                 if resp_emotion and resp_emotion != "NEUTRAL":
@@ -651,12 +651,13 @@ class VoiceTurnController:
         from openbagus.voice.dance_audio import DanceAudioSynthesizer
         cancellation = self.interruption.get_cancellation_event()
         self.set_state(VoiceState.SPEAKING)
+        dur_s = 4.0 if track_name == "jokowi_joget" else 11.4
         gen_id = DanceAudioSynthesizer.play_dance_audio(
             track_name=track_name,
             playback_manager=self.playback_manager,
             stop_event=cancellation,
             tts_engine=self.tts_engine,
-            duration_s=11.4,
+            duration_s=dur_s,
             on_level=(lambda lvl: self._companion.tts_playback_level(lvl, turn_id or "") if self._companion else None),
         )
         if metrics is not None:

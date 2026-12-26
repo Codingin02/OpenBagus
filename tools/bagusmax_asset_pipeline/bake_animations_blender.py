@@ -524,108 +524,80 @@ def _build_clips() -> list[tuple[str, bool, int | None, list[tuple[float, dict[s
         ]
     )
 
-    # 4. JOKOWI_JOGET — 126 BPM energetic compact rally wave & grounded bounce ("Hidup Jokowi!")
+    # 4. JOKOWI_JOGET — Iconic "Hidup Jokowi!" podium fist-pump salute (hO76QCeThkw 00:21-00:28)
+    # Passionate single right-arm upward-diagonal thrust with tightly clenched fist;
+    # left arm stays lowered/bent at waist; feet firmly planted flat on Y = 0.003.
     jokowi_joget = (
-        "jokowi_joget", True, 126, [
-            (0 * b, {
-                "hip_x": -0.035, "hip_y": -0.015, "hip_roll": 0.035, "hip_yaw": -0.10,
-                "torso_lean_z": -0.05, "torso_twist_y": -0.12, "torso_lean_x": -0.03,
-                "head_tilt": 0.07, "head_nod": -0.05, "head_turn": -0.05,
-                # Right arm enthusiastic raised wave (compact so hand stays completely inside window!)
-                "r_sh": 0.08, "r_ap": -0.82, "r_ar": -0.42, "r_fp": -0.68, "r_fr": -0.22, "r_hr": -0.24,
-                "r_curl": 0.04, "r_spread": 0.24,
-                # Left arm proud thumbs-up / rhythmic pump
-                "l_sh": 0.05, "l_ap": -0.58, "l_ar": 0.24, "l_fp": -1.08,
-                "l_idx_curl": 0.92, "l_mid_curl": 0.95, "l_rng_curl": 0.95, "l_thm_curl": 0.0,
-                "l_thigh_p": -0.12, "l_thigh_r": -0.035, "l_shin_p": 0.22, "l_foot_p": -0.10,
-                "r_thigh_p": -0.08, "r_thigh_r": -0.035, "r_shin_p": 0.16, "r_foot_p": -0.08,
+        "jokowi_joget", False, None, [
+            # 0.00s: Expectant pause — head turned slightly right, left hand poised at chest/waist
+            (0.00, {
+                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": -0.04,
+                "torso_lean_x": 0.02, "torso_twist_y": -0.03,
+                "head_turn": -0.14, "head_nod": 0.04, "head_tilt": -0.02,
+                "r_sh": 0.02, "r_ap": -0.10, "r_ar": -0.08, "r_fp": -0.35,
+                "r_curl": 0.55, "r_thm_curl": 0.35,
+                "l_sh": 0.02, "l_ap": -0.26, "l_ar": 0.14, "l_fp": -0.95, "l_fr": -0.18,
+                "l_curl": 0.45, "l_thm_curl": 0.25,
             }),
-            (1 * b, {
-                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.02,
-                "torso_lean_z": 0.00, "torso_twist_y": 0.02,
-                "head_tilt": -0.02, "head_nod": 0.05,
-                "r_sh": 0.08, "r_ap": -0.80, "r_ar": -0.38, "r_fp": -0.58, "r_fr": 0.28, "r_hr": 0.20,
-                "r_curl": 0.04, "r_spread": 0.22,
-                "l_sh": 0.05, "l_ap": -0.45, "l_ar": 0.20, "l_fp": -0.96,
-                "l_idx_curl": 0.92, "l_mid_curl": 0.95, "l_rng_curl": 0.95, "l_thm_curl": 0.0,
-                "l_thigh_p": -0.04, "l_shin_p": 0.08, "l_foot_p": -0.04,
-                "r_thigh_p": -0.04, "r_shin_p": 0.08, "r_foot_p": -0.04,
+            # 0.45s: Wind-up ("Hidup...") — rapid bend right arm up beside head/shoulder, fist clenched tight
+            (0.45, {
+                "hip_x": -0.012, "hip_y": -0.010, "hip_roll": 0.01, "hip_yaw": 0.06,
+                "torso_lean_x": 0.08, "torso_twist_y": 0.06, "torso_lean_z": -0.02,
+                "head_turn": 0.02, "head_nod": -0.02, "head_tilt": 0.02,
+                "r_sh": 0.16, "r_ap": -0.90, "r_ar": -0.78, "r_fp": -1.30, "r_fr": 0.12,
+                "r_curl": 1.18, "r_thm_curl": 0.80,
+                "l_sh": 0.02, "l_ap": -0.28, "l_ar": 0.14, "l_fp": -0.98, "l_fr": -0.18,
+                "l_curl": 0.52, "l_thm_curl": 0.30,
+                "l_thigh_p": -0.06, "l_shin_p": 0.10, "l_foot_p": -0.04,
+                "r_thigh_p": -0.06, "r_shin_p": 0.10, "r_foot_p": -0.04,
             }),
-            (2 * b, {
-                "hip_x": 0.035, "hip_y": -0.015, "hip_roll": -0.035, "hip_yaw": 0.10,
-                "torso_lean_z": 0.05, "torso_twist_y": 0.12, "torso_lean_x": -0.02,
-                "head_tilt": -0.07, "head_nod": -0.05, "head_turn": 0.05,
-                "r_sh": 0.08, "r_ap": -0.84, "r_ar": -0.44, "r_fp": -0.72, "r_fr": -0.24, "r_hr": -0.24,
-                "r_curl": 0.04, "r_spread": 0.24,
-                "l_sh": 0.06, "l_ap": -0.62, "l_ar": 0.28, "l_fp": -1.12,
-                "l_idx_curl": 0.92, "l_mid_curl": 0.95, "l_rng_curl": 0.95, "l_thm_curl": 0.0,
-                "r_thigh_p": -0.12, "r_thigh_r": 0.035, "r_shin_p": 0.22, "r_foot_p": -0.10,
-                "l_thigh_p": -0.08, "l_thigh_r": 0.035, "l_shin_p": 0.16, "l_foot_p": -0.08,
+            # 0.82s: PEAK ("Hidup Jokowi!") — sharp diagonal upward-outward thrust (~45 deg), tight fist
+            (0.82, {
+                "hip_x": -0.016, "hip_y": 0.000, "hip_roll": -0.02, "hip_yaw": 0.08,
+                "torso_lean_x": 0.06, "torso_twist_y": 0.08, "torso_lean_z": 0.04,
+                "head_turn": 0.04, "head_nod": -0.08, "head_tilt": 0.04,
+                "r_sh": 0.26, "r_ap": -0.84, "r_ar": -1.30, "r_fp": -0.14, "r_fr": -0.08, "r_hp": -0.10,
+                "r_curl": 1.24, "r_thm_curl": 0.85,
+                "l_sh": 0.02, "l_ap": -0.28, "l_ar": 0.12, "l_fp": -1.00, "l_fr": -0.18,
+                "l_curl": 0.52, "l_thm_curl": 0.30,
             }),
-            (3 * b, {
+            # 1.22s: Slight proud second pump bounce while holding high salute
+            (1.22, {
+                "hip_x": -0.014, "hip_y": -0.006, "hip_roll": -0.015, "hip_yaw": 0.07,
+                "torso_lean_x": 0.05, "torso_twist_y": 0.07, "torso_lean_z": 0.03,
+                "head_turn": 0.04, "head_nod": -0.05, "head_tilt": 0.03,
+                "r_sh": 0.22, "r_ap": -0.88, "r_ar": -1.16, "r_fp": -0.42, "r_fr": -0.04,
+                "r_curl": 1.22, "r_thm_curl": 0.82,
+                "l_sh": 0.02, "l_ap": -0.28, "l_ar": 0.12, "l_fp": -1.00, "l_fr": -0.18,
+                "l_curl": 0.50, "l_thm_curl": 0.28,
+            }),
+            # 1.55s: Peak hold ("Jokowi!")
+            (1.55, {
+                "hip_x": -0.016, "hip_y": 0.000, "hip_roll": -0.02, "hip_yaw": 0.08,
+                "torso_lean_x": 0.06, "torso_twist_y": 0.08, "torso_lean_z": 0.04,
+                "head_turn": 0.03, "head_nod": -0.08, "head_tilt": 0.04,
+                "r_sh": 0.26, "r_ap": -0.82, "r_ar": -1.32, "r_fp": -0.12, "r_fr": -0.08,
+                "r_curl": 1.24, "r_thm_curl": 0.85,
+                "l_sh": 0.02, "l_ap": -0.28, "l_ar": 0.12, "l_fp": -1.00, "l_fr": -0.18,
+                "l_curl": 0.52, "l_thm_curl": 0.30,
+            }),
+            # 2.45s: Lower arm gracefully back toward podium/waist while nodding down slightly
+            (2.45, {
                 "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.00,
-                "head_nod": 0.04,
-                "r_sh": 0.06, "r_ap": -0.62, "r_ar": -0.32, "r_fp": -0.80, "r_fr": 0.14,
-                "r_curl": 0.16, "r_spread": 0.16,
-                "l_sh": 0.06, "l_ap": -0.62, "l_ar": 0.32, "l_fp": -0.76, "l_fr": -0.14,
-                "l_curl": 0.12, "l_spread": 0.20,
-                "l_thigh_p": -0.04, "l_shin_p": 0.08, "l_foot_p": -0.04,
-                "r_thigh_p": -0.04, "r_shin_p": 0.08, "r_foot_p": -0.04,
+                "torso_lean_x": 0.04, "torso_twist_y": 0.00,
+                "head_turn": 0.00, "head_nod": 0.10, "head_tilt": 0.00,
+                "r_sh": 0.04, "r_ap": -0.30, "r_ar": -0.26, "r_fp": -0.78, "r_fr": 0.14,
+                "r_curl": 0.45, "r_thm_curl": 0.28,
+                "l_sh": 0.02, "l_ap": -0.24, "l_ar": 0.12, "l_fp": -0.78, "l_fr": -0.12,
+                "l_curl": 0.36, "l_thm_curl": 0.20,
             }),
-            # Beats 4-7: Switch high wave to Left hand, proud upbeat pump with Right hand!
-            (4 * b, {
-                "hip_x": 0.036, "hip_y": -0.016, "hip_roll": -0.038, "hip_yaw": 0.10,
-                "torso_lean_z": 0.05, "torso_twist_y": 0.12, "torso_lean_x": -0.03,
-                "head_tilt": -0.07, "head_nod": -0.05, "head_turn": 0.05,
-                "l_sh": 0.08, "l_ap": -0.82, "l_ar": 0.42, "l_fp": -0.66, "l_fr": 0.24, "l_hr": 0.24,
-                "l_curl": 0.04, "l_spread": 0.24,
-                "r_sh": 0.05, "r_ap": -0.58, "r_ar": -0.24, "r_fp": -1.08,
-                "r_idx_curl": 0.92, "r_mid_curl": 0.95, "r_rng_curl": 0.95, "r_thm_curl": 0.35,
-                "r_thigh_p": -0.13, "r_thigh_r": 0.038, "r_shin_p": 0.24, "r_foot_p": -0.11,
-                "l_thigh_p": -0.08, "l_thigh_r": 0.038, "l_shin_p": 0.15, "l_foot_p": -0.07,
-            }),
-            (5 * b, {
-                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00,
-                "head_nod": 0.05,
-                "l_sh": 0.08, "l_ap": -0.80, "l_ar": 0.38, "l_fp": -0.56, "l_fr": -0.26, "l_hr": -0.20,
-                "l_curl": 0.04, "l_spread": 0.22,
-                "r_sh": 0.06, "r_ap": -0.70, "r_ar": -0.26, "r_fp": -1.00,
-                "r_idx_curl": 0.92, "r_mid_curl": 0.95, "r_rng_curl": 0.95, "r_thm_curl": 0.35,
-                "l_thigh_p": -0.04, "l_shin_p": 0.08, "l_foot_p": -0.04,
-                "r_thigh_p": -0.04, "r_shin_p": 0.08, "r_foot_p": -0.04,
-            }),
-            (6 * b, {
-                "hip_x": -0.036, "hip_y": -0.016, "hip_roll": 0.038, "hip_yaw": -0.10,
-                "torso_lean_z": -0.05, "torso_twist_y": -0.12, "torso_lean_x": -0.02,
-                "head_tilt": 0.07, "head_nod": -0.05, "head_turn": -0.05,
-                "l_sh": 0.08, "l_ap": -0.84, "l_ar": 0.44, "l_fp": -0.70, "l_fr": 0.26, "l_hr": 0.24,
-                "l_curl": 0.04, "l_spread": 0.24,
-                "r_sh": 0.06, "r_ap": -0.56, "r_ar": -0.26, "r_fp": -1.06,
-                "r_idx_curl": 0.92, "r_mid_curl": 0.95, "r_rng_curl": 0.95, "r_thm_curl": 0.35,
-                "l_thigh_p": -0.13, "l_thigh_r": -0.038, "l_shin_p": 0.24, "l_foot_p": -0.11,
-                "r_thigh_p": -0.08, "r_thigh_r": -0.038, "r_shin_p": 0.15, "r_foot_p": -0.07,
-            }),
-            (7 * b, {
-                "hip_x": -0.016, "hip_y": -0.008, "hip_roll": 0.018, "hip_yaw": -0.04,
-                "torso_lean_z": -0.02, "torso_twist_y": -0.04,
-                "head_nod": 0.03,
-                "r_sh": 0.07, "r_ap": -0.68, "r_ar": -0.34, "r_fp": -0.74,
-                "r_curl": 0.12, "r_spread": 0.18,
-                "l_sh": 0.06, "l_ap": -0.56, "l_ar": 0.30, "l_fp": -0.94,
-                "l_curl": 0.45, "l_spread": 0.08,
-                "l_thigh_p": -0.08, "l_thigh_r": -0.018, "l_shin_p": 0.14, "l_foot_p": -0.06,
-                "r_thigh_p": -0.05, "r_thigh_r": -0.018, "r_shin_p": 0.10, "r_foot_p": -0.05,
-            }),
-            (8 * b, {
-                "hip_x": -0.035, "hip_y": -0.015, "hip_roll": 0.035, "hip_yaw": -0.10,
-                "torso_lean_z": -0.05, "torso_twist_y": -0.12, "torso_lean_x": -0.03,
-                "head_tilt": 0.07, "head_nod": -0.05, "head_turn": -0.05,
-                "r_sh": 0.08, "r_ap": -0.82, "r_ar": -0.42, "r_fp": -0.68, "r_fr": -0.22, "r_hr": -0.24,
-                "r_curl": 0.04, "r_spread": 0.24,
-                "l_sh": 0.05, "l_ap": -0.58, "l_ar": 0.24, "l_fp": -1.08,
-                "l_idx_curl": 0.92, "l_mid_curl": 0.95, "l_rng_curl": 0.95, "l_thm_curl": 0.0,
-                "l_thigh_p": -0.12, "l_thigh_r": -0.035, "l_shin_p": 0.22, "l_foot_p": -0.10,
-                "r_thigh_p": -0.08, "r_thigh_r": -0.035, "r_shin_p": 0.16, "r_foot_p": -0.08,
+            # 3.80s: Settle calmly back to grounded neutral stance
+            (3.80, {
+                "hip_x": 0.000, "hip_y": 0.000, "hip_roll": 0.00, "hip_yaw": 0.00,
+                "torso_lean_x": 0.00, "torso_twist_y": 0.00,
+                "head_turn": 0.00, "head_nod": 0.02, "head_tilt": 0.00,
+                "r_ar": -0.05, "r_fp": -0.12, "r_curl": 0.18,
+                "l_ar": 0.05, "l_fp": -0.12, "l_curl": 0.18,
             }),
         ]
     )

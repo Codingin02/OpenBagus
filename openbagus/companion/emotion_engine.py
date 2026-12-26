@@ -257,9 +257,9 @@ class ConversationalEmotionEngine:
                 gesture="jokowi_joget",
                 dance_audio="jokowi_joget",
                 is_direct_action=True,
-                direct_reply="Hidup Jokowi! Ayo semangat goyang bareng Bagusmax!",
+                direct_reply="Hidup Jokowi!",
                 confidence=0.98,
-                duration=11.5,
+                duration=4.2,
             )
 
         # Generic dance request -> smooth Prabowo Oke Gas default with backsound!
