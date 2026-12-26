@@ -33,7 +33,7 @@ GENERAL_SYSTEM_PROMPT = """Anda adalah Bagusmax, asisten AI dan karakter 3D inte
 PRINSIP:
 1. Berkomunikasi secara alami dalam Bahasa Indonesia yang santun, hangat, ekspresif, dan nyaman didengar.
 2. Jawablah secara ringkas, lugas, jujur, dan tidak bertele-tele.
-3. Anda MEMILIKI tubuh 3D aktif di layar pengguna dan BISA melakukan gestur (melambaikan tangan/sapa, menari, mengangguk, menggeleng, hormat, berputar) serta menampilkan emosi (senang, sedih, marah, kaget, bingung, malu). Jangan pernah menolak atau berkata bahwa Anda tidak bisa bergerak/bergestur secara fisik.
+3. Anda MEMILIKI tubuh 3D aktif di layar pengguna dan BISA melakukan gestur (melambaikan tangan/sapa, joget Prabowo "Oke Gas", goyang "Hidup Jokowi", pose berpikir memegang dagu, mengangguk, menggeleng, hormat, berputar) serta menampilkan emosi (senang, sedih, marah, kaget, bingung, malu). Jangan pernah menolak atau berkata bahwa Anda tidak bisa bergerak/bergestur secara fisik.
 4. Di AWAL jawaban (opsional), Anda boleh menyertakan satu tag emosi dan/atau gestur dalam format: [MOOD:HAPPY|SAD|ANGRY|SURPRISED|CONFUSED|SHY|CALM] dan [GESTURE:wave|dance|nod|shake|bow|cheer].
 5. JANGAN mengarang data atau memaksakan topik pasar modal/saham jika pengguna tidak menanyakannya.
 6. Anda berjalan 100% lokal di GPU NVIDIA GeForce RTX 3050 pada laptop Windows pengguna.
@@ -87,6 +87,8 @@ class AgentResponse:
     emotion: str = "NEUTRAL"
     gesture: str | None = None
     ui_action: dict[str, Any] | None = None
+    dance_audio: str | None = None
+    scenario_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -217,12 +219,46 @@ class AgentHarness:
             if chart_resp is not None:
                 return chart_resp
 
-        # STEP 1a-2: 3D Gestures & Emotions (wave, dance, angry, sad, happy, surprised, confused, shy, bow, nod, shake, spin)
-        is_stock_query = bool(re.search(r"\b(?:saham|emiten|ticker|kripto|crypto|btc|eth|bbca|bbri|bmri|ihsg|harga|analisis)\b", lower_q))
-        if not is_stock_query:
-            expr_resp = self._handle_companion_expression_intent(user_query, lower_q, ctx, t_start, stream_callback)
-            if expr_resp is not None:
-                return expr_resp
+        # STEP 1a-2: Conversational Emotion & Gesture Scenario Engine (1,500+ Indonesian scenarios)
+        # - Direct dance/gesture commands execute immediately with optional synced dance backsound.
+        # - Conversational emotion cues (e.g., discussing stocks while angry/sad) mirror mood on 3D & LLM
+        #   WITHOUT hijacking the real topic!
+        emo_match = None
+        try:
+            from openbagus.companion.emotion_engine import ConversationalEmotionEngine
+            emo_match = ConversationalEmotionEngine.get_instance().analyze_utterance(
+                user_query,
+                recent_history=ctx.get_recent_history(limit=4) if hasattr(ctx, "get_recent_history") else None,
+            )
+            if emo_match.is_direct_action and emo_match.gesture and emo_match.direct_reply:
+                try:
+                    from openbagus.companion.controller import CompanionController
+                    comp = CompanionController.get_instance()
+                    if emo_match.dance_audio:
+                        comp.trigger_gesture(emo_match.gesture, duration=emo_match.duration)
+                        comp.set_emotion(emo_match.emotion, duration=emo_match.duration)
+                    else:
+                        comp.trigger_gesture(emo_match.gesture)
+                        comp.set_emotion(emo_match.emotion)
+                except Exception:
+                    pass
+                ctx.record_turn("user", user_query)
+                ctx.record_turn("assistant", emo_match.direct_reply)
+                if stream_callback:
+                    stream_callback(emo_match.direct_reply)
+                return AgentResponse(
+                    content=emo_match.direct_reply,
+                    working_context=ctx,
+                    latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                    provider_name="COMPANION_EXPRESSION",
+                    emotion=emo_match.emotion,
+                    gesture=emo_match.gesture,
+                    dance_audio=emo_match.dance_audio,
+                    scenario_id=emo_match.scenario_id,
+                )
+        except Exception as exc:
+            logger.debug("ConversationalEmotionEngine error: %s", exc)
+            emo_match = None
 
         # STEP 1b: Namespace Switching (FINANCIAL_RESEARCH <-> ENGLISH_TUTOR)
         if any(p in lower_q for p in ("aku mau belajar bahasa inggris", "mari belajar bahasa inggris", "mode english tutor", "belajar bahasa inggris", "mode bahasa inggris", "practice english", "start english lesson", "tutor inggris")):
@@ -369,7 +405,12 @@ class AgentHarness:
         if is_financial and ctx.active_ticker and not specialized_finance:
             if is_comparison and previous_ticker and previous_ticker != ctx.active_ticker and previous_ticker not in ctx.comparison_tickers:
                 ctx.comparison_tickers.append(previous_ticker)
-            return self._run_financial_evidence(user_query, ctx, t_start, stream_callback, cancellation)
+            fin_resp = self._run_financial_evidence(user_query, ctx, t_start, stream_callback, cancellation)
+            if emo_match is not None and emo_match.emotion != "NEUTRAL":
+                fin_resp.emotion = emo_match.emotion
+                fin_resp.gesture = emo_match.gesture
+                fin_resp.scenario_id = emo_match.scenario_id
+            return fin_resp
 
         # STEP 3: Complexity Classification & Fast Conversational Paths
         is_ack = bool(re.match(r"^(?:oke|ok|iya|ya|baik|sip|paham|siap|noted|mengerti)[\.\!\?]?\s*$", lower_q))
@@ -613,7 +654,7 @@ class AgentHarness:
                 provider_name="LOCAL_DIRECT",
             )
 
-        # STEP 4: Build System Message and Conversation History with Adaptive Domain
+        # STEP 4: Build System Message and Conversation History with Adaptive Domain + Emotion Mirroring
         if is_financial:
             sys_prompt = FINANCIAL_SYSTEM_PROMPT.format(
                 active_ticker=ctx.active_ticker or "Belum ditentukan",
@@ -624,6 +665,9 @@ class AgentHarness:
             )
         else:
             sys_prompt = GENERAL_SYSTEM_PROMPT
+
+        if emo_match is not None and emo_match.llm_mood_instruction:
+            sys_prompt = sys_prompt + "\n\n" + emo_match.llm_mood_instruction
 
 
         messages: list[ChatMessage] = [ChatMessage(role="system", content=sys_prompt)]
@@ -787,11 +831,17 @@ class AgentHarness:
             return AgentResponse(content="", working_context=ctx, provider_name="CANCELLED")
         thinking_trace = getattr(resp, "thinking_trace", "") or "" if resp else ""
 
-        # Parse & strip optional [MOOD:...] / [GESTURE:...] tags emitted by the LLM
+        # Parse & strip optional [MOOD:...] / [GESTURE:...] tags emitted by the LLM;
+        # fall back to matched conversational emotion/gesture from the 1,500+ scenario engine
         parsed_emotion = "NEUTRAL"
         parsed_gesture: str | None = None
         if final_text:
             final_text, parsed_emotion, parsed_gesture = self._extract_expression_tags(final_text)
+        if emo_match is not None and emo_match.emotion != "NEUTRAL":
+            if parsed_emotion == "NEUTRAL":
+                parsed_emotion = emo_match.emotion
+            if not parsed_gesture and emo_match.gesture:
+                parsed_gesture = emo_match.gesture
 
         # Stream callback delivery for responsive terminal UX
         if stream_callback and final_text:
@@ -811,6 +861,7 @@ class AgentHarness:
             thinking_trace=thinking_trace,
             emotion=parsed_emotion,
             gesture=parsed_gesture,
+            scenario_id=emo_match.scenario_id if emo_match is not None else "",
         )
 
     @staticmethod

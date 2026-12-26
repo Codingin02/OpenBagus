@@ -325,6 +325,11 @@ class VoiceTurnController:
                         )
                         self.interruption.trigger_interruption(reason="USER_BARGE_IN")
                         self.playback_manager.stop_playback(interrupted=True)
+                        if self._companion is not None:
+                            try:
+                                self._companion.trigger_gesture("none")
+                            except Exception:
+                                pass
                         self.vad.reset()
                         self._barge_in_consecutive_frames = 0
                         self._current_turn_id = f"turn_{uuid.uuid4().hex[:8]}"
@@ -491,6 +496,11 @@ class VoiceTurnController:
         if is_stop_cmd:
             logger.info("Direct voice stop command executed: '%s'", transcript)
             self.playback_manager.stop_playback(interrupted=True)
+            if self._companion is not None:
+                try:
+                    self._companion.trigger_gesture("none")
+                except Exception:
+                    pass
             self.vad.reset()
             if not cancellation.is_set():
                 self.set_state(VoiceState.LISTENING if self._hands_free else VoiceState.IDLE)
@@ -604,14 +614,16 @@ class VoiceTurnController:
         spoken_text = SpeechTextNormalizer.to_spoken_text(written_text)
         resp_emotion = getattr(agent_resp, "emotion", "NEUTRAL") or "NEUTRAL"
         resp_gesture = getattr(agent_resp, "gesture", None)
+        resp_dance_audio = getattr(agent_resp, "dance_audio", None)
         resp_ui_action = getattr(agent_resp, "ui_action", None)
 
         if self._companion is not None:
             try:
+                dur = 11.5 if resp_dance_audio else 4.5
                 if resp_gesture:
-                    self._companion.trigger_gesture(resp_gesture)
+                    self._companion.trigger_gesture(resp_gesture, duration=dur)
                 if resp_emotion and resp_emotion != "NEUTRAL":
-                    self._companion.set_emotion(resp_emotion)
+                    self._companion.set_emotion(resp_emotion, duration=dur)
             except Exception:
                 pass
 
@@ -624,7 +636,44 @@ class VoiceTurnController:
         if self.on_agent_response:
             self.on_agent_response(written_text, spoken_text)
 
-        self._speak_response(written_text, spoken_text, metrics, turn_id, emotion=resp_emotion)
+        if resp_dance_audio:
+            self._play_dance_response(resp_dance_audio, metrics, turn_id)
+        else:
+            self._speak_response(written_text, spoken_text, metrics, turn_id, emotion=resp_emotion)
+
+    def _play_dance_response(
+        self,
+        track_name: str,
+        metrics: VoiceTurnMetrics | None,
+        turn_id: str | None = None,
+    ) -> None:
+        """Stream RAM-only upbeat dance backsound + chanted vocals synced to 3D dance clip."""
+        from openbagus.voice.dance_audio import DanceAudioSynthesizer
+        cancellation = self.interruption.get_cancellation_event()
+        self.set_state(VoiceState.SPEAKING)
+        gen_id = DanceAudioSynthesizer.play_dance_audio(
+            track_name=track_name,
+            playback_manager=self.playback_manager,
+            stop_event=cancellation,
+            tts_engine=self.tts_engine,
+            duration_s=11.4,
+            on_level=(lambda lvl: self._companion.tts_playback_level(lvl, turn_id or "") if self._companion else None),
+        )
+        if metrics is not None:
+            self.diagnostics.record_turn(metrics)
+        while self.playback_manager.is_playing:
+            if cancellation.is_set() or self.playback_manager.current_generation_id != gen_id:
+                break
+            time.sleep(0.05)
+        if self._companion is not None and cancellation.is_set():
+            try:
+                self._companion.trigger_gesture("none")
+            except Exception:
+                pass
+        if not cancellation.is_set() and self.state == VoiceState.SPEAKING:
+            self.capture_stream.suppress_input(350)
+            self.vad.reset()
+            self.set_state(VoiceState.LISTENING if self._hands_free else VoiceState.IDLE)
 
     def _speak_response(
         self,

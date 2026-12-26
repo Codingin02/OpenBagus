@@ -159,7 +159,7 @@ class ASRFinancialNormalizer:
 
         norm = text
 
-        # 0a. Wake-word & assistant name phonetic cleanup for Indonesian Whisper mishearings
+        # 0a. Wake-word & assistant name + dance/expression phonetic cleanup for Indonesian Whisper mishearings
         name_fixes = {
             r"\bob[\s\-]+toba\b": "Bagusmax",
             r"\bopen[\s\-]+bagus\b": "Bagusmax",
@@ -168,6 +168,11 @@ class ASRFinancialNormalizer:
             r"\bbagus[\s\-]+mag\b": "Bagusmax",
             r"\bbagus[\s\-]+mas\b": "Bagusmax",
             r"\bbagesmax\b": "Bagusmax",
+            r"\bokebos+\b": "oke bos",
+            r"\boke\s*gastorang\b": "oke gas torang",
+            r"\bprabowo\s+subiant\b": "Prabowo Subianto",
+            r"\bidup\s+jokow\b": "hidup Jokowi",
+            r"\bgentur\b": "gestur",
         }
         for pat, repl in name_fixes.items():
             norm = re.sub(pat, repl, norm, flags=re.IGNORECASE)

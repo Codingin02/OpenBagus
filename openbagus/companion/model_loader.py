@@ -543,12 +543,59 @@ def _euler_rotation_matrix(rot_x: float, rot_y: float, rot_z: float) -> np.ndarr
     return Ry @ Rx @ Rz
 
 
-def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
+def _apply_foot_grounding(
+    asset: BagusmaxModelAsset,
+    mats: np.ndarray,
+    gravity_offset_y: float = 0.0,
+) -> float:
+    """Shift all skin matrices vertically so the lowest foot sole rests on Y = 0.003 (+ gravity hop)."""
+    l_idx = asset.joint_index_by_name.get("Foot_L", -1)
+    r_idx = asset.joint_index_by_name.get("Foot_R", -1)
+    if l_idx < 0 and r_idx < 0:
+        return 0.0
+    probes: list[tuple[int, np.ndarray]] = []
+    if l_idx >= 0:
+        probes.append((l_idx, np.array([0.171, 0.003, -0.04, 1.0], dtype=np.float32)))
+        probes.append((l_idx, np.array([0.171, 0.003, 0.15, 1.0], dtype=np.float32)))
+    if r_idx >= 0:
+        probes.append((r_idx, np.array([-0.171, 0.003, -0.04, 1.0], dtype=np.float32)))
+        probes.append((r_idx, np.array([-0.171, 0.003, 0.15, 1.0], dtype=np.float32)))
+    min_y = min(float((mats[ji] @ pt)[1]) for ji, pt in probes)
+    dy = (0.003 - min_y) + max(0.0, float(gravity_offset_y))
+    if abs(dy) > 1e-6:
+        mats[:, 1, 3] += dy
+    return dy
+
+
+def get_joint_world_positions(form: str, skin_mats: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """Return posed 3D model-space joint positions from ``skin_mats`` (or rest pose)."""
+    asset = get_model_asset(form)
+    out: dict[str, np.ndarray] = {}
+    for ji, jname in enumerate(asset.joint_names):
+        rest = asset.joint_rest_positions[ji]
+        if skin_mats is not None and ji < len(skin_mats):
+            ph = np.array([rest[0], rest[1], rest[2], 1.0], dtype=np.float32)
+            out[jname] = (skin_mats[ji] @ ph)[:3].astype(np.float32)
+        else:
+            out[jname] = rest.copy()
+    return out
+
+
+def compute_skin_matrices(
+    form: str,
+    params: dict[str, float],
+    clip_pose: tuple[np.ndarray, np.ndarray] | None = None,
+    ik_overrides: dict[str, np.ndarray] | None = None,
+    ground_feet: bool = True,
+    gravity_offset_y: float = 0.0,
+) -> np.ndarray:
     """Compute 32 forward-kinematics world-pivot skinning matrices (32, 4, 4) float32.
 
-    Uses parent-before-child composition in world rest coordinates:
-        skin[j] = skin[parent] @ T(rest[j]) @ T(delta[j]) @ R(rx, ry, rz) @ T(-rest[j])
-    At rest pose (all params == 0), every matrix is the exact 4x4 identity matrix.
+    Supports Blender-baked ``clip_pose=(hips_delta, quats_32)``, additive procedural
+    joint/finger/leg rotations, real-time mouse ``ik_overrides``, and automatic foot
+    grounding so feet never float or sink through the floor.
+    Zero balloon chest scaling (breath_scale is permanently locked to 1.0).
+    At rest pose (all params == 0, no clip, no IK), every matrix is exact identity.
     """
     asset = get_model_asset(form)
     n_joints = max(32, asset.joints_count)
@@ -564,9 +611,15 @@ def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
     def _clamp(val: float, limit: float) -> float:
         return max(-limit, min(limit, float(val)))
 
-    # Map animation params -> per-joint Euler rotations (rx, ry, rz) and translation deltas
+    # Map additive procedural animation params -> per-joint Euler rotations & translation deltas
     rot_map: dict[str, tuple[float, float, float]] = {}
     trans_map: dict[str, tuple[float, float, float]] = {}
+
+    def _add_rot(jname: str, rx: float = 0.0, ry: float = 0.0, rz: float = 0.0) -> None:
+        if abs(rx) <= 1e-5 and abs(ry) <= 1e-5 and abs(rz) <= 1e-5:
+            return
+        prx, pry, prz = rot_map.get(jname, (0.0, 0.0, 0.0))
+        rot_map[jname] = (prx + rx, pry + ry, prz + rz)
 
     hip_x = _clamp(params.get("hip_x", 0.0), 0.14)
     hip_y = _clamp(params.get("hip_y", 0.0), 0.14)
@@ -574,23 +627,20 @@ def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
     hip_yaw = _clamp(params.get("hip_yaw", 0.0), 0.45)
     if abs(hip_x) > 1e-4 or abs(hip_y) > 1e-4:
         trans_map["Hips"] = (hip_x, hip_y, 0.0)
-    if abs(hip_roll) > 1e-4 or abs(hip_yaw) > 1e-4:
-        rot_map["Hips"] = (0.0, hip_yaw, hip_roll)
+    _add_rot("Hips", 0.0, hip_yaw, hip_roll)
 
-    # Split torso bends cleanly between Spine and Chest for organic vinyl/armor curvature
+    # Split torso bends cleanly between Spine and Chest
     t_lean_x = _clamp(params.get("torso_lean_x", 0.0), 0.55)
     t_lean_z = _clamp(params.get("torso_lean_z", 0.0), 0.35)
     t_twist_y = _clamp(params.get("torso_twist_y", 0.0), 0.50)
-    if abs(t_lean_x) > 1e-4 or abs(t_lean_z) > 1e-4 or abs(t_twist_y) > 1e-4:
-        rot_map["Spine"] = (t_lean_x * 0.45, t_twist_y * 0.45, t_lean_z * 0.45)
-        rot_map["Chest"] = (t_lean_x * 0.55, t_twist_y * 0.55, t_lean_z * 0.55)
+    _add_rot("Spine", t_lean_x * 0.45, t_twist_y * 0.45, t_lean_z * 0.45)
+    _add_rot("Chest", t_lean_x * 0.55, t_twist_y * 0.55, t_lean_z * 0.55)
 
     h_nod = _clamp(params.get("head_nod", 0.0), 0.55)
     h_turn = _clamp(params.get("head_turn", 0.0), 0.85)
     h_tilt = _clamp(params.get("head_tilt", 0.0), 0.45)
-    if abs(h_nod) > 1e-4 or abs(h_turn) > 1e-4 or abs(h_tilt) > 1e-4:
-        rot_map["Neck"] = (h_nod * 0.35, h_turn * 0.35, h_tilt * 0.35)
-        rot_map["Head"] = (h_nod * 0.65, h_turn * 0.65, h_tilt * 0.65)
+    _add_rot("Neck", h_nod * 0.35, h_turn * 0.35, h_tilt * 0.35)
+    _add_rot("Head", h_nod * 0.65, h_turn * 0.65, h_tilt * 0.65)
 
     l_sh = _clamp(params.get("l_shoulder_lift", 0.0), 0.30)
     r_sh = _clamp(params.get("r_shoulder_lift", 0.0), 0.30)
@@ -601,52 +651,72 @@ def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
     r_ay = _clamp(params.get("r_arm_yaw", 0.0), 1.2)
     r_ar = _clamp(params.get("r_arm_roll", 0.0), arm_roll_cap)
 
-    # Distribute arm motion across Shoulder (25%) + Volume (45%) + UpperArm (75%) for smooth vinyl deformation
-    if abs(l_sh) > 1e-4 or abs(l_ar) > 1e-4 or abs(l_ap) > 1e-4:
-        rot_map["Shoulder_L"] = (l_ap * 0.22, l_ay * 0.22, l_sh + l_ar * 0.22)
-        rot_map["ShoulderVolume_L"] = (l_ap * 0.35, l_ay * 0.35, l_ar * 0.35)
-        rot_map["UpperArm_L"] = (l_ap * 0.78, l_ay * 0.78, l_ar * 0.78)
+    if abs(l_sh) > 1e-4 or abs(l_ar) > 1e-4 or abs(l_ap) > 1e-4 or abs(l_ay) > 1e-4:
+        _add_rot("Shoulder_L", l_ap * 0.22, l_ay * 0.22, l_sh + l_ar * 0.22)
+        _add_rot("ShoulderVolume_L", l_ap * 0.35, l_ay * 0.35, l_ar * 0.35)
+        _add_rot("UpperArm_L", l_ap * 0.78, l_ay * 0.78, l_ar * 0.78)
 
-    if abs(r_sh) > 1e-4 or abs(r_ar) > 1e-4 or abs(r_ap) > 1e-4:
-        rot_map["Shoulder_R"] = (r_ap * 0.22, r_ay * 0.22, -r_sh + r_ar * 0.22)
-        rot_map["ShoulderVolume_R"] = (r_ap * 0.35, r_ay * 0.35, r_ar * 0.35)
-        rot_map["UpperArm_R"] = (r_ap * 0.78, r_ay * 0.78, r_ar * 0.78)
+    if abs(r_sh) > 1e-4 or abs(r_ar) > 1e-4 or abs(r_ap) > 1e-4 or abs(r_ay) > 1e-4:
+        _add_rot("Shoulder_R", r_ap * 0.22, r_ay * 0.22, -r_sh + r_ar * 0.22)
+        _add_rot("ShoulderVolume_R", r_ap * 0.35, r_ay * 0.35, r_ar * 0.35)
+        _add_rot("UpperArm_R", r_ap * 0.78, r_ay * 0.78, r_ar * 0.78)
 
     l_fp = _clamp(params.get("l_forearm_pitch", 0.0), 1.55)
     l_fr = _clamp(params.get("l_forearm_roll", 0.0), 1.20)
     if abs(l_fp) > 1e-4 or abs(l_fr) > 1e-4:
-        rot_map["ElbowVolume_L"] = (l_fp * 0.45, 0.0, l_fr * 0.45)
-        rot_map["Forearm_L"] = (l_fp, 0.0, l_fr)
+        _add_rot("ElbowVolume_L", l_fp * 0.45, 0.0, l_fr * 0.45)
+        _add_rot("Forearm_L", l_fp, 0.0, l_fr)
 
     r_fp = _clamp(params.get("r_forearm_pitch", 0.0), 1.55)
     r_fr = _clamp(params.get("r_forearm_roll", 0.0), 1.20)
     if abs(r_fp) > 1e-4 or abs(r_fr) > 1e-4:
-        rot_map["ElbowVolume_R"] = (r_fp * 0.45, 0.0, r_fr * 0.45)
-        rot_map["Forearm_R"] = (r_fp, 0.0, r_fr)
+        _add_rot("ElbowVolume_R", r_fp * 0.45, 0.0, r_fr * 0.45)
+        _add_rot("Forearm_R", r_fp, 0.0, r_fr)
 
-    l_hw = _clamp(params.get("l_hand_wave", 0.0), 0.70)
-    r_hw = _clamp(params.get("r_hand_wave", 0.0), 0.70)
-    if abs(l_hw) > 1e-4:
-        rot_map["Hand_L"] = (0.0, 0.0, l_hw)
-    if abs(r_hw) > 1e-4:
-        rot_map["Hand_R"] = (0.0, 0.0, r_hw)
+    _add_rot("Hand_L", 0.0, 0.0, _clamp(params.get("l_hand_wave", 0.0), 0.70))
+    _add_rot("Hand_R", 0.0, 0.0, _clamp(params.get("r_hand_wave", 0.0), 0.70))
 
+    # Full 8-joint finger articulation (Left curl around -Z, Right curl around +Z)
+    for side, sgn in (("l", -1.0), ("r", 1.0)):
+        suf = side.upper()
+        f_curl = _clamp(params.get(f"{side}_finger_curl", 0.0), 1.35)
+        f_spread = _clamp(params.get(f"{side}_finger_spread", 0.0), 0.45)
+        idx_c = _clamp(params.get(f"{side}_index_curl", f_curl), 1.35)
+        thm_c = _clamp(params.get(f"{side}_thumb_curl", f_curl * 0.8), 1.15)
+        _add_rot(f"Index_{suf}", f_spread * 0.90, 0.0, sgn * idx_c)
+        _add_rot(f"Middle_{suf}", 0.0, 0.0, sgn * f_curl)
+        _add_rot(f"Ring_{suf}", -f_spread * 0.90, 0.0, sgn * f_curl)
+        _add_rot(f"Thumb_{suf}", f_spread * 0.85 + thm_c * 0.40, 0.0, sgn * thm_c * 0.65)
+
+    # Legs & ankles (legacy l_knee_bend/r_knee_bend + explicit thigh/shin/foot params)
     l_knee = _clamp(params.get("l_knee_bend", 0.0), 0.55)
     r_knee = _clamp(params.get("r_knee_bend", 0.0), 0.55)
     if abs(l_knee) > 1e-4:
-        rot_map["Thigh_L"] = (-l_knee * 0.55, 0.0, 0.0)
-        rot_map["Shin_L"] = (l_knee * 0.85, 0.0, 0.0)
+        _add_rot("Thigh_L", -l_knee * 0.55, 0.0, 0.0)
+        _add_rot("Shin_L", l_knee * 0.85, 0.0, 0.0)
     if abs(r_knee) > 1e-4:
-        rot_map["Thigh_R"] = (-r_knee * 0.55, 0.0, 0.0)
-        rot_map["Shin_R"] = (r_knee * 0.85, 0.0, 0.0)
+        _add_rot("Thigh_R", -r_knee * 0.55, 0.0, 0.0)
+        _add_rot("Shin_R", r_knee * 0.85, 0.0, 0.0)
 
-    # Subtle chest breathing expansion on Chest joint
-    breath_scale = float(params.get("breath_scale", 1.0))
+    for side in ("l", "r"):
+        suf = side.upper()
+        _add_rot(f"Thigh_{suf}", _clamp(params.get(f"{side}_thigh_pitch", 0.0), 1.2), 0.0, _clamp(params.get(f"{side}_thigh_roll", 0.0), 0.6))
+        _add_rot(f"Shin_{suf}", _clamp(params.get(f"{side}_shin_pitch", 0.0), 1.4), 0.0, 0.0)
+        _add_rot(f"Foot_{suf}", _clamp(params.get(f"{side}_foot_pitch", 0.0), 0.7), 0.0, 0.0)
 
-    if not rot_map and not trans_map and abs(breath_scale - 1.0) <= 1e-4:
+    # Zero balloon chest inflation! breath_scale is intentionally ignored.
+    if clip_pose is None and "clip_pose" in params:
+        clip_pose = params.get("clip_pose")
+    if ik_overrides is None and "ik_overrides" in params:
+        ik_overrides = params.get("ik_overrides")
+    if not rot_map and not trans_map and clip_pose is None and not ik_overrides and abs(gravity_offset_y) <= 1e-5:
         return mats
 
-    # Build skin matrices in topological parent-before-child order
+    clip_hips = clip_pose[0] if clip_pose is not None else None
+    clip_rots = clip_pose[1] if clip_pose is not None else None
+
+    from openbagus.companion.animation_clips import quat_wxyz_to_mat3
+
     computed: dict[int, np.ndarray] = {}
 
     def _compute_joint(ji: int) -> np.ndarray:
@@ -656,11 +726,32 @@ def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
         parent_m = _compute_joint(p_ji) if p_ji >= 0 else np.eye(4, dtype=np.float32)
 
         jname = asset.joint_names[ji]
-        rx, ry, rz = rot_map.get(jname, (0.0, 0.0, 0.0))
         tx, ty, tz = trans_map.get(jname, (0.0, 0.0, 0.0))
-        sx_sc = breath_scale if jname == "Chest" else 1.0
+        if clip_hips is not None and jname == "Hips":
+            tx += float(clip_hips[0])
+            ty += float(clip_hips[1])
+            tz += float(clip_hips[2])
 
-        if abs(rx) <= 1e-5 and abs(ry) <= 1e-5 and abs(rz) <= 1e-5 and abs(tx) <= 1e-5 and abs(ty) <= 1e-5 and abs(tz) <= 1e-5 and abs(sx_sc - 1.0) <= 1e-5:
+        # Build local rotation matrix (Clip SLERP rotation @ additive procedural delta)
+        R_loc = np.eye(3, dtype=np.float32)
+        has_rot = False
+        if ik_overrides and jname in ik_overrides:
+            # Override directly in world orientation relative to parent
+            parent_R = parent_m[:3, :3]
+            R_loc = parent_R.T @ ik_overrides[jname].astype(np.float32)
+            has_rot = True
+        else:
+            if clip_rots is not None and ji < len(clip_rots):
+                R_clip = quat_wxyz_to_mat3(clip_rots[ji])
+                R_loc = R_clip
+                has_rot = True
+            rx, ry, rz = rot_map.get(jname, (0.0, 0.0, 0.0))
+            if abs(rx) > 1e-5 or abs(ry) > 1e-5 or abs(rz) > 1e-5:
+                R_loc = R_loc @ _euler_rotation_matrix(rx, ry, rz)
+                has_rot = True
+
+        has_trans = abs(tx) > 1e-5 or abs(ty) > 1e-5 or abs(tz) > 1e-5
+        if not has_rot and not has_trans:
             m = parent_m
         else:
             pivot = asset.joint_rest_positions[ji]
@@ -669,18 +760,19 @@ def compute_skin_matrices(form: str, params: dict[str, float]) -> np.ndarray:
             T_from = np.eye(4, dtype=np.float32)
             T_from[:3, 3] = -pivot
             R = np.eye(4, dtype=np.float32)
-            R[:3, :3] = _euler_rotation_matrix(rx, ry, rz)
-            if abs(sx_sc - 1.0) > 1e-5:
-                R[0, 0] *= sx_sc
-                R[2, 2] *= sx_sc
-            local_delta = T_to @ R @ T_from
-            m = parent_m @ local_delta
+            R[:3, :3] = R_loc
+            m = parent_m @ (T_to @ R @ T_from)
 
         computed[ji] = m
         return m
 
     for ji in range(asset.joints_count):
         mats[ji] = _compute_joint(ji)
+
+    if ground_feet:
+        _apply_foot_grounding(asset, mats, gravity_offset_y=gravity_offset_y)
+    elif abs(gravity_offset_y) > 1e-5:
+        mats[:, 1, 3] += float(gravity_offset_y)
 
     return mats
 
@@ -715,7 +807,11 @@ def build_articulated_mesh(
         "l_forearm_pitch", "l_forearm_roll", "r_forearm_pitch", "r_forearm_roll",
         "l_hand_wave", "r_hand_wave", "l_knee_bend", "r_knee_bend",
     )
-    has_body_motion = any(abs(float(params.get(k, 0.0))) > 1e-4 for k in body_keys)
+    has_body_motion = (
+        any(abs(float(params.get(k, 0.0))) > 1e-4 for k in body_keys)
+        or params.get("clip_pose") is not None
+        or bool(params.get("ik_overrides"))
+    )
     has_head_rot = abs(head_nod) > 1e-4 or abs(head_turn) > 1e-4 or abs(head_tilt) > 1e-4
     has_blink = blink > 1e-4 and asset._eye_vert_mask is not None and np.any(asset._eye_vert_mask)
 

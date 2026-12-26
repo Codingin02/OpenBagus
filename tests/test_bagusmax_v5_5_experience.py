@@ -136,7 +136,7 @@ class TestV55AgentVoiceFirstIntents(unittest.TestCase):
             mock_comp.trigger_gesture.assert_called_with("wave")
 
             r_dance = self.harness.run("Coba menari sekarang", context=WorkingContext())
-            self.assertEqual(r_dance.gesture, "dance")
+            self.assertIn(r_dance.gesture, ("dance", "prabowo_okegas"))
             self.assertEqual(r_dance.emotion, "HAPPY")
 
             r_angry = self.harness.run("Coba ekspresi marah", context=WorkingContext())

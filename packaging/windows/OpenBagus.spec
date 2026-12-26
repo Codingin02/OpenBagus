@@ -49,6 +49,10 @@ runtime_assets = root / "assets" / "bagusmax" / "runtime"
 if runtime_assets.is_dir():
     for glb_file in runtime_assets.glob("*.glb"):
         datas.append((str(glb_file), "assets/bagusmax/runtime"))
+anim_assets = root / "assets" / "bagusmax" / "animations"
+if anim_assets.is_dir():
+    for anim_file in anim_assets.glob("*.json"):
+        datas.append((str(anim_file), "assets/bagusmax/animations"))
 
 # Bundle llama-server.exe and its runtime DLLs cleanly so end-users do not need external downloads or Ollama.
 llama_dirs = [

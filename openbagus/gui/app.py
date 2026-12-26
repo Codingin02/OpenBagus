@@ -142,6 +142,9 @@ class OpenBagusDesktopAPI:
                                 self.toggle_mute()
                             elif act == "stop_speaking":
                                 self.stop_speaking()
+                            elif act.startswith("dance:"):
+                                track = act.split(":", 1)[1]
+                                self._trigger_dance_with_audio(track)
                             elif act == "quit_app":
                                 self.quit_application()
                     except Exception:
@@ -326,6 +329,15 @@ class OpenBagusDesktopAPI:
                         SessionStore().save(self.shell.working_context)
                     meta = f"{resp.provider_name} • {resp.latency_ms:.0f} ms"
                     self._append_message("assistant", resp.content, label="Bagusmax", meta=meta)
+                    if getattr(resp, "dance_audio", None):
+                        self._trigger_dance_with_audio(str(resp.dance_audio))
+                    else:
+                        comp = getattr(self.shell, "_companion", None)
+                        if comp is not None and comp._is_connected():
+                            if getattr(resp, "gesture", None):
+                                comp.trigger_gesture(str(resp.gesture))
+                            if getattr(resp, "emotion", "NEUTRAL") != "NEUTRAL":
+                                comp.set_emotion(str(resp.emotion))
                     if getattr(resp, "ui_action", None):
                         self.handle_ui_action(resp.ui_action)
             except Exception as exc:
@@ -452,8 +464,38 @@ class OpenBagusDesktopAPI:
         vs = getattr(self.shell, "voice_session", None)
         if vs:
             vs.stop_speaking()
-            return {"ok": True}
-        return {"ok": False}
+        comp = getattr(self.shell, "_companion", None)
+        if comp is not None and comp._is_connected():
+            comp.trigger_gesture("none")
+        return {"ok": True}
+
+    def _trigger_dance_with_audio(self, track_name: str) -> None:
+        comp = getattr(self.shell, "_companion", None)
+        if comp is not None and comp._is_connected():
+            comp.trigger_gesture(track_name, duration=11.5)
+            comp.set_emotion("HAPPY", duration=11.5)
+
+        def _play() -> None:
+            try:
+                from openbagus.voice.dance_audio import DanceAudioSynthesizer
+                vs = getattr(self.shell, "voice_session", None)
+                pm = vs.controller.playback_manager if vs else None
+                tts = vs.controller.tts_engine if vs else None
+                stop_ev = vs.controller.interruption.get_cancellation_event() if vs else None
+                if pm is None:
+                    from openbagus.voice.audio_playback import AudioPlaybackManager
+                    pm = AudioPlaybackManager()
+                DanceAudioSynthesizer.play_dance_audio(
+                    track_name=track_name,
+                    playback_manager=pm,
+                    stop_event=stop_ev,
+                    tts_engine=tts,
+                    duration_s=11.4,
+                )
+            except Exception as exc:
+                logger.warning("Dance audio playback failed: %s", exc)
+
+        threading.Thread(target=_play, daemon=True, name="OpenBagusDanceAudio").start()
 
     def test_voice(self) -> dict[str, Any]:
         def _worker() -> None:
