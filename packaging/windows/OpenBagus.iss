@@ -22,6 +22,7 @@ SolidCompression=yes
 CompressionThreads=1
 WizardStyle=modern
 UninstallDisplayIcon={app}\OpenBagus.exe
+SetupIconFile=..\..\assets\openbagus.ico
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
@@ -32,11 +33,15 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "openbagus.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"
 
+[InstallDelete]
+Type: files; Name: "{userdesktop}\OpenBagus CLI.lnk"
+Type: files; Name: "{userdesktop}\OpenBagus Diagnostics.lnk"
+Type: files; Name: "{userprograms}\OpenBagus\OpenBagus CLI.lnk"
+Type: files; Name: "{userprograms}\OpenBagus\OpenBagus Diagnostics.lnk"
+
 [Icons]
 Name: "{userdesktop}\OpenBagus"; Filename: "{app}\OpenBagus.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus.exe"
 Name: "{userprograms}\OpenBagus\OpenBagus"; Filename: "{app}\OpenBagus.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus.exe"
-Name: "{userprograms}\OpenBagus\OpenBagus CLI"; Filename: "{app}\OpenBagus-CLI.exe"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus-CLI.exe"
-Name: "{userprograms}\OpenBagus\OpenBagus Diagnostics"; Filename: "{app}\OpenBagus-CLI.exe"; Parameters: "--diagnostics"; WorkingDir: "{app}"; IconFilename: "{app}\OpenBagus-CLI.exe"
 
 [Run]
 Filename: "{app}\OpenBagus.exe"; Description: "Jalankan OpenBagus sekarang"; Flags: nowait postinstall skipifsilent runasoriginaluser

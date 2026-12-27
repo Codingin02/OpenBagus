@@ -286,6 +286,62 @@ class TestDesktopGUIAndLaunch(unittest.TestCase):
             finally:
                 stream_obj.stop()
 
+    def test_brand_icons_have_transparent_background(self):
+        import numpy as np
+        from PIL import Image
+
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("assets/openbagus.png", "assets/openbagus.ico"):
+            arr = np.array(Image.open(root / rel).convert("RGBA"))
+            self.assertEqual(int(arr[0, 0, 3]), 0, f"{rel} top-left corner must be transparent")
+            self.assertEqual(int(arr[0, -1, 3]), 0, f"{rel} top-right corner must be transparent")
+            trans_ratio = float(np.mean(arr[:, :, 3] == 0))
+            self.assertGreaterEqual(trans_ratio, 0.30, f"{rel} should have no box background")
+
+    def test_installer_creates_only_single_openbagus_shortcut(self):
+        iss = (Path(__file__).resolve().parent.parent / "packaging" / "windows" / "OpenBagus.iss").read_text(encoding="utf-8")
+        icons_section = iss.split("[Icons]", 1)[1].split("[", 1)[0]
+        self.assertNotIn("OpenBagus CLI", icons_section)
+        self.assertNotIn("OpenBagus Diagnostics", icons_section)
+        self.assertIn(r'{userdesktop}\OpenBagus', icons_section)
+        self.assertIn(r'{userprograms}\OpenBagus\OpenBagus', icons_section)
+        self.assertIn("[InstallDelete]", iss)
+        self.assertIn("OpenBagus CLI.lnk", iss)
+        self.assertIn("OpenBagus Diagnostics.lnk", iss)
+
+    def test_autonomous_open_cli_diagnostics_and_logs_intents(self):
+        from openbagus.ai.harness.orchestrator import AgentHarness
+
+        harness = AgentHarness()
+        r_cli = harness.run("tolong bukain OpenBagus CLI dong")
+        self.assertEqual(r_cli.ui_action, {"type": "open_cli"})
+        r_diag = harness.run("buka OpenBagus Diagnostic")
+        self.assertEqual(r_diag.ui_action, {"type": "open_diagnostics"})
+        r_log = harness.run("bukain folder log")
+        self.assertEqual(r_log.ui_action, {"type": "open_logs"})
+
+        shell = OpenBagusShell()
+        api = OpenBagusDesktopAPI(shell=shell, auto_launch_companion=False)
+        with patch("openbagus.gui.app.subprocess.Popen") as popen:
+            api.handle_ui_action({"type": "open_cli"})
+            self.assertIn("--shared", popen.call_args.args[0])
+            api.handle_ui_action({"type": "open_diagnostics"})
+            self.assertIn("--diagnostics", popen.call_args.args[0])
+
+    def test_managed_llama_server_attach_does_not_kill_external_on_stop(self):
+        from openbagus.intelligence.local_language import _ManagedLlamaServer
+
+        fake_resp = MagicMock()
+        fake_resp.__enter__.return_value.status = 200
+        with patch("openbagus.intelligence.local_language.urllib.request.urlopen", return_value=fake_resp):
+            ok = _ManagedLlamaServer.attach(54321, Path("llama-server.exe"), Path("Qwen3-4B-Q4_K_M.gguf"), backend="CUDA")
+            self.assertTrue(ok)
+            self.assertTrue(_ManagedLlamaServer._external)
+            self.assertEqual(_ManagedLlamaServer._port, 54321)
+            _ManagedLlamaServer.stop()
+            self.assertFalse(_ManagedLlamaServer._external)
+            self.assertIsNone(_ManagedLlamaServer._port)
+
 
 if __name__ == "__main__":
     unittest.main()

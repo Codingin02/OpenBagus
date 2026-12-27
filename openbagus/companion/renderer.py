@@ -1827,6 +1827,8 @@ class InteractionManager:
 
                 items = [
                     (101, "Buka / Sembunyikan Percakapan"),
+                    (102, "Buka Terminal CLI"),
+                    (103, "Buka Diagnostik"),
                     (0, None),
                     (201, "Gestur: Sapa (Hai)"),
                     (202, "Joget: Prabowo (Oke Gas!)"),
@@ -1850,6 +1852,8 @@ class InteractionManager:
                 ]
                 action_map = {
                     101: "host:toggle_chat",
+                    102: "host:open_cli",
+                    103: "host:open_diagnostics",
                     201: "local:gesture:wave",
                     202: "host:dance:prabowo_okegas",
                     209: "host:dance:jokowi_joget",

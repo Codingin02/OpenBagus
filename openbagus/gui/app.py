@@ -114,6 +114,12 @@ class OpenBagusDesktopAPI:
             self.hide_chat_window()
         elif atype == "toggle_chat":
             self.toggle_chat_window()
+        elif atype == "open_cli":
+            self.open_cli_terminal()
+        elif atype == "open_diagnostics":
+            self.open_diagnostics()
+        elif atype == "open_logs":
+            self.open_logs_folder()
         elif atype == "open_chart":
             cb = self._on_open_chart_callback
             if cb is not None:
@@ -134,6 +140,10 @@ class OpenBagusDesktopAPI:
                         for act in actions:
                             if act == "toggle_chat":
                                 self.toggle_chat_window()
+                            elif act == "open_cli":
+                                self.open_cli_terminal()
+                            elif act == "open_diagnostics":
+                                self.open_diagnostics()
                             elif act == "mode_fast":
                                 self.set_mode("FAST")
                             elif act == "mode_deep":
@@ -535,14 +545,29 @@ class OpenBagusDesktopAPI:
         try:
             if frozen:
                 cli_exe = Path(sys.executable).parent / "OpenBagus-CLI.exe"
-                cmd = [str(cli_exe)] if cli_exe.is_file() else [sys.executable, "--cli"]
+                cmd = [str(cli_exe), "--shared"] if cli_exe.is_file() else [sys.executable, "--cli", "--shared"]
             else:
-                cmd = [sys.executable, "-m", "openbagus.cli", "--cli"]
+                cmd = [sys.executable, "-m", "openbagus.bootstrap", "--cli", "--shared"]
             cflags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
             subprocess.Popen(cmd, creationflags=cflags)
             return {"ok": True}
         except Exception as exc:
             self._append_message("system", f"Gagal membuka CLI terminal: {exc}", label="Error")
+            return {"ok": False, "error": str(exc)}
+
+    def open_diagnostics(self) -> dict[str, Any]:
+        frozen = bool(getattr(sys, "frozen", False))
+        try:
+            if frozen:
+                cli_exe = Path(sys.executable).parent / "OpenBagus-CLI.exe"
+                cmd = [str(cli_exe), "--diagnostics"] if cli_exe.is_file() else [sys.executable, "--diagnostics"]
+            else:
+                cmd = [sys.executable, "-m", "openbagus.bootstrap", "--diagnostics"]
+            cflags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
+            subprocess.Popen(cmd, creationflags=cflags)
+            return {"ok": True}
+        except Exception as exc:
+            self._append_message("system", f"Gagal membuka OpenBagus Diagnostics: {exc}", label="Error")
             return {"ok": False, "error": str(exc)}
 
     def open_logs_folder(self) -> dict[str, Any]:
@@ -838,6 +863,7 @@ def _launch_local_browser_fallback(
         test_voice: () => post('test_voice'),
         control_companion: (action, val) => post('control_companion', {action, val}),
         open_cli_terminal: () => post('open_cli_terminal'),
+        open_diagnostics: () => post('open_diagnostics'),
         open_logs_folder: () => post('open_logs_folder'),
       }};
       window.addEventListener('DOMContentLoaded', () => window.dispatchEvent(new Event('pywebviewready')));
@@ -892,6 +918,8 @@ def _launch_local_browser_fallback(
                 res = api.control_companion(payload.get("action", ""), payload.get("val"))
             elif fn == "open_cli_terminal":
                 res = api.open_cli_terminal()
+            elif fn == "open_diagnostics":
+                res = api.open_diagnostics()
             elif fn == "open_logs_folder":
                 res = api.open_logs_folder()
             body = json.dumps(res).encode("utf-8")

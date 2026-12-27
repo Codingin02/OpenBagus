@@ -57,7 +57,8 @@ class LlamaServerProvider(BaseModelProvider):
     def is_model_warm(self) -> bool:
         proc = _ManagedLlamaServer._process
         port = _ManagedLlamaServer._port or self._port
-        if proc is None or proc.poll() is not None or not port:
+        is_ext = bool(getattr(_ManagedLlamaServer, "_external", False))
+        if (not is_ext and (proc is None or proc.poll() is not None)) or not port:
             return False
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1.5) as resp:

@@ -33,7 +33,7 @@ GENERAL_SYSTEM_PROMPT = """Anda adalah Bagusmax, asisten AI dan karakter 3D inte
 PRINSIP:
 1. Berkomunikasi secara alami dalam Bahasa Indonesia yang santun, hangat, ekspresif, dan nyaman didengar.
 2. Jawablah secara ringkas, lugas, jujur, dan tidak bertele-tele.
-3. Anda MEMILIKI tubuh 3D aktif di layar pengguna dan BISA melakukan gestur (melambaikan tangan/sapa, joget Prabowo "Oke Gas", goyang "Hidup Jokowi", pose berpikir memegang dagu, mengangguk, menggeleng, hormat, berputar) serta menampilkan emosi (senang, sedih, marah, kaget, bingung, malu). Jangan pernah menolak atau berkata bahwa Anda tidak bisa bergerak/bergestur secara fisik.
+3. Anda MEMILIKI tubuh 3D aktif di layar pengguna dan BISA melakukan gestur (melambaikan tangan/sapa, joget Prabowo "Oke Gas", salam "Hidup Jokowi", pose berpikir memegang dagu, mengangguk, menggeleng, hormat, berputar), menampilkan emosi (senang, sedih, marah, kaget, bingung, malu), serta membuka modul OpenBagus secara otonom (jendela percakapan/chat, OpenBagus CLI, OpenBagus Diagnostics, folder log, dan grafik pasar). Jangan pernah menolak atau berkata bahwa Anda tidak bisa bergerak/bergestur secara fisik.
 4. Di AWAL jawaban (opsional), Anda boleh menyertakan satu tag emosi dan/atau gestur dalam format: [MOOD:HAPPY|SAD|ANGRY|SURPRISED|CONFUSED|SHY|CALM] dan [GESTURE:wave|dance|nod|shake|bow|cheer].
 5. JANGAN mengarang data atau memaksakan topik pasar modal/saham jika pengguna tidak menanyakannya.
 6. Anda berjalan 100% lokal di GPU NVIDIA GeForce RTX 3050 pada laptop Windows pengguna.
@@ -194,6 +194,55 @@ class AgentHarness:
                 emotion="CALM",
                 gesture="nod",
                 ui_action={"type": "hide_chat"},
+            )
+
+        # Autonomous module launchers (OpenBagus CLI, Diagnostics, Logs)
+        if re.search(r"\b(?:buka|bukain|tampilkan|munculkan|nyalakan|jalankan)\s+(?:open\s*bagus\s+|openbagus\s+)?(?:cli|terminal(?:\s+cli)?|konsol|console)\b", lower_q):
+            ack = "Siap, saya bukakan OpenBagus CLI sekarang."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", ack)
+            if stream_callback:
+                stream_callback(ack)
+            return AgentResponse(
+                content=ack,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="COMPANION_UI",
+                emotion="HAPPY",
+                gesture="nod",
+                ui_action={"type": "open_cli"},
+            )
+
+        if re.search(r"\b(?:buka|bukain|tampilkan|munculkan|nyalakan|jalankan|cek)\s+(?:open\s*bagus\s+|openbagus\s+)?(?:diagnostik|diagnostics?|diagnosa)\b", lower_q):
+            ack = "Siap, saya bukakan OpenBagus Diagnostics sekarang."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", ack)
+            if stream_callback:
+                stream_callback(ack)
+            return AgentResponse(
+                content=ack,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="COMPANION_UI",
+                emotion="HAPPY",
+                gesture="nod",
+                ui_action={"type": "open_diagnostics"},
+            )
+
+        if re.search(r"\b(?:buka|bukain|tampilkan|munculkan)\s+(?:folder\s+)?log\b", lower_q):
+            ack = "Siap, saya bukakan folder log OpenBagus."
+            ctx.record_turn("user", user_query)
+            ctx.record_turn("assistant", ack)
+            if stream_callback:
+                stream_callback(ack)
+            return AgentResponse(
+                content=ack,
+                working_context=ctx,
+                latency_ms=(time.perf_counter() - t_start) * 1000.0,
+                provider_name="COMPANION_UI",
+                emotion="CALM",
+                gesture="nod",
+                ui_action={"type": "open_logs"},
             )
 
         if re.search(r"\b(?:keluar\s+aplikasi|tutup\s+aplikasi|matikan\s+openbagus|keluar\s+openbagus)\b", lower_q):

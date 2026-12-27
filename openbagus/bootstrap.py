@@ -39,12 +39,14 @@ def main() -> int:
     frozen = bool(getattr(sys, "frozen", False))
     exe_stem = Path(sys.executable).stem.lower()
     is_cli_exe = exe_stem.endswith("-cli") or exe_stem == "openbagus-cli"
-    cli_args = [a for a in sys.argv[1:] if a != "--gui"]
+    is_diagnostics = "--diagnostics" in sys.argv
+    is_shared = "--shared" in sys.argv
+    cli_args = [a for a in sys.argv[1:] if a not in ("--gui", "--shared")]
     is_gui_mode = (
         "--gui" in sys.argv
-        or (frozen and not is_cli_exe and not cli_args and "--diagnostics" not in sys.argv and "--cli" not in sys.argv)
+        or (frozen and not is_cli_exe and not cli_args and not is_diagnostics and "--cli" not in sys.argv)
     )
-    if "--cli" in sys.argv or "--diagnostics" in sys.argv or is_cli_exe:
+    if "--cli" in sys.argv or is_diagnostics or is_cli_exe:
         is_gui_mode = False
 
     user_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenBagus"
@@ -68,8 +70,9 @@ def main() -> int:
     report = {"state": "STARTING", "executable": sys.executable, "frozen": frozen}
     lock_file = None
     shell = None
+    running_instance_detected = False
     try:
-        if os.name == "nt":
+        if os.name == "nt" and not is_diagnostics and not is_shared:
             import msvcrt
             lock_file = (user_dir / "application.lock").open("a+b")
             lock_file.seek(0)
@@ -80,7 +83,20 @@ def main() -> int:
                     from openbagus.gui.app import send_focus_to_running_gui
                     if send_focus_to_running_gui(user_dir):
                         return 0
+                running_instance_detected = True
                 raise RuntimeError("OpenBagus sudah berjalan. Gunakan jendela yang tersedia.") from error
+        elif os.name == "nt":
+            # Probe whether the main OpenBagus instance already holds the lock (read-only)
+            import msvcrt
+            probe_lock = (user_dir / "application.lock").open("a+b")
+            probe_lock.seek(0)
+            try:
+                msvcrt.locking(probe_lock.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(probe_lock.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                running_instance_detected = True
+            finally:
+                probe_lock.close()
         print("CONFIG_LOADING", flush=True)
         config_path = app_dir / "openbagus.json"
         config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
@@ -233,15 +249,66 @@ def main() -> int:
                 auto_start_live=True,
             )
 
-        _run_warmup_and_checks()
+        # Reuse already-running local llama-server when launched from OpenBagus GUI (--shared)
+        attached_shared = False
+        if (is_shared or (is_diagnostics and running_instance_detected)) and (logs / "startup.json").is_file():
+            try:
+                prev_startup = json.loads((logs / "startup.json").read_text(encoding="utf-8"))
+                prev_host = str(prev_startup.get("host") or "")
+                if prev_host.startswith("http://127.0.0.1:"):
+                    port_num = int(prev_host.rsplit(":", 1)[1].split("/", 1)[0])
+                    if _ManagedLlamaServer.attach(port_num, llama_exe, model_file):
+                        attached_shared = True
+                        report.update(
+                            host=prev_host,
+                            attached_to_running=True,
+                            state=prev_startup.get("state", "READY"),
+                            financial_data=prev_startup.get("financial_data", "-"),
+                            crypto_data=prev_startup.get("crypto_data", "-"),
+                            equities_data=prev_startup.get("equities_data", "-"),
+                        )
+                        print(f"SHARED_ATTACH | terhubung ke llama-server aktif di {prev_host}", flush=True)
+            except Exception:
+                pass
+
+        if is_diagnostics and running_instance_detected:
+            from openbagus.voice.audio_devices import AudioDeviceManager
+            report["microphone"] = AudioDeviceManager.get_microphone_status()[0]
+            report["speaker"] = "READY" if AudioDeviceManager.get_default_output_device() else "UNAVAILABLE"
+            report["logs_dir"] = str(logs)
+            report["running_instance_detected"] = True
+            try:
+                from openbagus.companion.controller import CompanionController
+                comp = CompanionController.get_instance()
+                report["companion_connected"] = bool(comp._connect())
+            except Exception:
+                report["companion_connected"] = False
+            print("=== OpenBagus Diagnostics (Live Read-Only) ===", flush=True)
+            print(json.dumps(report, indent=2), flush=True)
+            if frozen and sys.stdin and sys.stdin.isatty():
+                try:
+                    input("\nTekan Enter untuk menutup...")
+                except (EOFError, KeyboardInterrupt):
+                    pass
+            return 0
+
+        if not attached_shared:
+            _run_warmup_and_checks()
         print("DATA_PROVIDER_HEALTH_CHECK", flush=True)
         print("VOICE_INITIALIZATION", flush=True)
         from openbagus.cli import OpenBagusShell
         shell = OpenBagusShell()
         shell.startup_report = report
-        (logs / "startup.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        if "--diagnostics" in sys.argv:
-            print(json.dumps(report, indent=2))
+        if not is_shared and not is_diagnostics:
+            (logs / "startup.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if is_diagnostics:
+            print("=== OpenBagus Diagnostics ===", flush=True)
+            print(json.dumps(report, indent=2), flush=True)
+            if frozen and sys.stdin and sys.stdin.isatty():
+                try:
+                    input("\nTekan Enter untuk menutup...")
+                except (EOFError, KeyboardInterrupt):
+                    pass
         else:
             shell.use_rawinput = bool(sys.stdin and sys.stdin.isatty())
             shell.cmdloop()
@@ -251,7 +318,8 @@ def main() -> int:
         return 0
     except Exception as error:
         report.update(state="BLOCKED", error_type=type(error).__name__, error=str(error))
-        (logs / "startup.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if not is_shared and not is_diagnostics:
+            (logs / "startup.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(f"BLOCKED: {error}\nDiagnostik: {logs}", flush=True)
         if is_gui_mode:
             _show_error_dialog(f"OpenBagus gagal dibuka:\n\n{error}\n\nLog: {logs}")

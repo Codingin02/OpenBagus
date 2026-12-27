@@ -238,6 +238,7 @@ class _ManagedLlamaServer:
     _port: int | None = None
     _backend = "CPU"
     _job_handle: Any = None
+    _external: bool = False
 
     @classmethod
     def _attach_job_object(cls, process: Any) -> None:
@@ -324,9 +325,37 @@ class _ManagedLlamaServer:
         return "CPU"
 
     @classmethod
+    def attach(cls, port: int, server_bin: Path, model_path: Path, backend: str = "CUDA") -> bool:
+        """Attach read-only to an already-running local OpenBagus llama-server (e.g. from shared CLI)."""
+        if not port or port <= 0:
+            return False
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/health", timeout=1.5) as resp:
+                if resp.status != 200:
+                    return False
+        except (OSError, urllib.error.URLError):
+            return False
+        with cls._lock:
+            cls._process = None
+            cls._job_handle = None
+            cls._external = True
+            cls._port = int(port)
+            cls._backend = backend or cls.detect_backend(server_bin)
+            cls._signature = (str(server_bin.resolve()), str(model_path.resolve()))
+        return True
+
+    @classmethod
     def ensure(cls, server_bin: Path, model_path: Path, timeout: float = 90.0) -> tuple[int, str] | None:
         signature = (str(server_bin.resolve()), str(model_path.resolve()))
         with cls._lock:
+            if cls._external and cls._port and cls._signature == signature:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cls._port}/health", timeout=1.5) as resp:
+                        if resp.status == 200:
+                            return cls._port, cls._backend
+                except (OSError, urllib.error.URLError):
+                    cls._external = False
+                    cls._port = None
             if cls._process and cls._process.poll() is None and cls._signature == signature and cls._port:
                 return cls._port, cls._backend
             cls.stop()
@@ -367,10 +396,14 @@ class _ManagedLlamaServer:
     def stop(cls) -> None:
         process = cls._process
         job = cls._job_handle
+        is_external = cls._external
         cls._process = None
         cls._signature = None
         cls._port = None
         cls._job_handle = None
+        cls._external = False
+        if is_external:
+            return
         if process and process.poll() is None:
             process.terminate()
             try:
